@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Text.RegularExpressions;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Avatars.Components;
+using VRC.SDKBase.Editor.BuildPipeline;
+
+// Echo Portals: the ring-limited cut needs one extra line in Poiyomi's point-to-point dissolve code. Poiyomi Pro's licence
+// forbids shipping its files (even modified), so nothing of Poiyomi is shipped: at build time, after Thry has locked the
+// avatar's materials, this reads the user's OWN locked shader, inserts the ring line and saves it next to it as
+// "Hidden/Locked/PortalPatched/<hash>". Build-only material copies use it; the user's materials and Poiyomi install stay
+// as they are. Same idea as VRCFury's SPS patcher.
+public static class PortalShaderPatch
+{
+    public const string Marker = "// EchoPortals ring";
+    const string MatFolder = "Assets/_PortalPatched";
+    const int Version = 2;   // bump when the inserted code changes (2: dither guard)
+
+    // Poiyomi Pro / Toon 10 and 11: gradient along start->end; our line ramps it to "not cut" outside the ring radius
+    static readonly Regex Gradient = new Regex(@"(?m)^([ \t]*)float gradient = projection / \(lineLength \+ EPSILON\);[ \t]*\r?$");
+    // Poiyomi Toon 9.3: the local-space branch ends with edgeAlpha *= 1 - dissolveAlpha;
+    static readonly Regex Toon93 = new Regex(@"(?m)^([ \t]*)distanceTo = dot\(pos - currentPos, direction\)[^\n]*\n[^\n]*\n[^\n]*\n[ \t]*edgeAlpha \*= 1 - dissolveAlpha;[ \t]*\r?$");
+
+    // alpha dithering lifts a fully dissolved alpha of 0 up to ~0.019, over the 0.01 clip: a faint dithered ghost of the cut part
+    // (seen on a fishnet bodysuit). Guard: dithering leaves (near-)zero alpha alone.
+    static readonly Regex Dither = new Regex(@"(?m)^([ \t]*)(poiFragData\.alpha = saturate\(poiFragData\.alpha - \(dither \* \(1 - poiFragData\.alpha\) \* [^;\n]+\)\);)");
+    public const string DitherMarker = "// EchoPortals dither";
+
+    public static bool IsPortalMaterial(Material m) =>
+        m && m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
+        && m.HasProperty("_EnableDissolve") && m.GetFloat("_EnableDissolve") == 1;
+
+    static string F(float v) => v.ToString("0.######", CultureInfo.InvariantCulture);
+
+    // patched source text, or throws if this Poiyomi version isn't recognised
+    public static string PatchSource(string src, Material m, out int sites)
+    {
+        float r = -m.GetFloat("_SphericalDissolveRadius");
+        bool inv = m.HasProperty("_SphericalDissolveInvert") && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
+        float a = m.HasProperty("_DissolveAlpha") ? m.GetFloat("_DissolveAlpha") : 0.5f;
+        int n = 0;
+        string outText;
+        if (Gradient.IsMatch(src))
+        {
+            outText = Gradient.Replace(src, mm =>
+            {
+                n++;
+                var ind = mm.Groups[1].Value;
+                var ringG = $"float ringG = {F(a)} + ({F(r)} - length(cross(pos - start, direction))) / (lineLength + EPSILON);";
+                var apply = inv ? "gradient = min(gradient, ringG);" : $"gradient = max(gradient, {F(2 * a)} - ringG);";
+                return mm.Value.TrimEnd('\r') + "\n" + ind + "{ " + ringG + " " + apply + " } " + Marker;
+            });
+        }
+        else if (Toon93.IsMatch(src))
+        {
+            var s = m.GetVector("_DissolveStartPoint");
+            float e = m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0.025f;
+            outText = Toon93.Replace(src, mm =>
+            {
+                n++;
+                var ind = mm.Groups[1].Value;
+                var d2 = inv ? "min(distanceTo, ringD)" : "max(distanceTo, -ringD)";
+                return mm.Value.TrimEnd('\r') + "\n" + ind + $"{{ float ringD = {F(r)} - length(cross(pos - float3({F(s.x)}, {F(s.y)}, {F(s.z)}), direction)); float d2 = {d2}; " +
+                       $"edgeAlpha = smoothstep({F(e)} + .00001, 0, d2); dissolveAlpha = step(d2, 0); edgeAlpha *= 1 - dissolveAlpha; }} " + Marker;
+            });
+        }
+        else throw new Exception("Echo Portals doesn't recognise this Poiyomi version's dissolve code");
+        int dithers = 0;
+        outText = Dither.Replace(outText, mm => { dithers++; return mm.Groups[1].Value + "if (poiFragData.alpha > 0.001) " + mm.Groups[2].Value + " " + DitherMarker; });
+        int ditherCalls = Regex.Matches(src, @"dither = calcDither\(").Count;
+        if (ditherCalls != dithers) Debug.LogWarning($"[Portal] {m.name}: {ditherCalls} dithering blocks but {dithers} guarded - a fully cut part may show a faint dithered ghost");
+        sites = n;
+        return outText;
+    }
+
+    static readonly Dictionary<string, Shader> patchedShaders = new Dictionary<string, Shader>();
+
+    // the patched shader for a locked portal material (cached per source + values)
+    public static Shader PatchedShader(Material m)
+    {
+        var shader = m.shader;
+        if (shader.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal)) return shader;
+        if (!shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal))
+            throw new Exception($"material '{m.name}' isn't locked (Thry lock runs before this step on upload)");
+        var srcPath = AssetDatabase.GetAssetPath(shader);
+        if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
+        var src = System.IO.File.ReadAllText(srcPath);
+        if (src.Contains("PortalLab ring") || src.Contains(Marker)) return shader;   // already carries a ring patch (an older hand patch)
+        float r = -m.GetFloat("_SphericalDissolveRadius");
+        var key = Hash($"{Version}|{srcPath}|{src.Length}|{src.GetHashCode()}|{r}|{m.GetFloat("_SphericalDissolveInvert")}|{m.GetFloat("_DissolveAlpha")}|{(m.HasProperty("_DissolveStartPoint") ? m.GetVector("_DissolveStartPoint").ToString("F4") : "")}|{(m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0)}");
+        if (patchedShaders.TryGetValue(key, out var cached) && cached) return cached;
+        var name = "Hidden/Locked/PortalPatched/" + key;
+        var outPath = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key + ".shader";
+        var existing = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
+        if (!existing || ShaderUtil.ShaderHasError(existing))
+        {
+            var text = PatchSource(src, m, out int sites);
+            text = Regex.Replace(text, @"^(\s*Shader\s+)""[^""]*""", $"$1\"{name}\"", RegexOptions.None, TimeSpan.FromSeconds(5));
+            System.IO.File.WriteAllText(outPath, text);
+            AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceSynchronousImport);
+            existing = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
+            if (!existing) throw new Exception($"patched shader didn't import: {outPath}");
+            if (ShaderUtil.ShaderHasError(existing)) throw new Exception($"patched shader has errors: {outPath} ({sites} sites)");
+            Debug.Log($"[Portal] patched {shader.name} -> {name} ({sites} sites)");
+        }
+        return patchedShaders[key] = existing;
+    }
+
+    static string Hash(string s)
+    {
+        using (var md5 = System.Security.Cryptography.MD5.Create())
+            return string.Concat(md5.ComputeHash(System.Text.Encoding.UTF8.GetBytes(s)).Take(8).Select(b => b.ToString("x2")));
+    }
+
+    // build copy of a portal material on the patched shader, saved as an asset (the upload drops non-asset materials)
+    static readonly Dictionary<Material, Material> buildCopies = new Dictionary<Material, Material>();
+    static Material BuildCopy(Material m)
+    {
+        if (!IsPortalMaterial(m)) return m;
+        if (buildCopies.TryGetValue(m, out var c) && c) return c;
+        if (!AssetDatabase.IsValidFolder(MatFolder)) AssetDatabase.CreateFolder("Assets", "_PortalPatched");
+        var src = m;
+        if (!m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal))
+        {
+            // play mode (Thry only locks on upload) or a material Thry skipped: lock a build copy, never the user's material
+            src = PortalBuildClips.Reuse(m, $"{MatFolder}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
+            PortalBuilder.KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
+            if (!PortalThry.Lock(src) || !src.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal))
+                throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
+        }
+        var shader = PatchedShader(src);
+        if (shader == src.shader) return buildCopies[m] = src;
+        c = PortalBuildClips.Reuse(src, $"{MatFolder}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
+        c.shader = shader;
+        c.renderQueue = src.renderQueue;
+        foreach (var kw in src.shaderKeywords) c.EnableKeyword(kw);
+        PortalBuilder.KeepRenameSuffix(src, c);
+        EditorUtility.SetDirty(c);
+        return buildCopies[m] = c;
+    }
+
+    // swap every portal material on the avatar (renderers + material-swap animations) for its patched build copy
+    public static string Apply(GameObject avatar)
+    {
+        buildCopies.Clear();
+        int slots = 0, keys = 0;
+        foreach (var r in avatar.GetComponentsInChildren<Renderer>(true))
+        {
+            var mats = r.sharedMaterials; bool changed = false;
+            for (int i = 0; i < mats.Length; i++) { var c = BuildCopy(mats[i]); if (c != mats[i]) { mats[i] = c; changed = true; slots++; } }
+            if (changed) r.sharedMaterials = mats;
+        }
+        var d = avatar.GetComponent<VRCAvatarDescriptor>();
+        if (d)
+        {
+            var map = PortalBuildClips.MapFor(avatar);
+            var root = avatar.transform;
+            var bodies = new HashSet<string>(avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Where(s => s.rootBone && (s.rootBone.name == "FrameA" || s.rootBone.name == "FrameB"))
+                .Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)));
+            var uncut = new HashSet<string>();
+            foreach (var clip in PortalBuildClips.Clips(d))
+                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
+                {
+                    var frames = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                    // a menu that swaps an UNCUT Poiyomi material onto a portal body (swap not converted at install) = part of
+                    // the body that never goes through the portal: stop the build instead of shipping it
+                    if (bodies.Contains(b.path))
+                        foreach (var k in frames)
+                            if (k.value is Material um && !IsPortalMaterial(um) && um.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0)
+                                uncut.Add($"{um.name} on {b.path} ({clip.name})");
+                    bool changed = false;
+                    for (int i = 0; i < frames.Length; i++)
+                        if (frames[i].value is Material m) { var c = BuildCopy(m); if (c != m) { frames[i].value = c; changed = true; keys++; } }
+                    // never edit the user's own clip (e.g. the installer's swap clips): write into a build clone
+                    if (changed) AnimationUtility.SetObjectReferenceCurve(PortalBuildClips.Writable(clip, map), b, frames);
+                }
+            if (uncut.Count > 0) throw new Exception("menu swaps uncut materials onto portal bodies (reinstall Echo Portals so the swaps are converted): " + string.Join("; ", uncut.Take(6)));
+            PortalBuildClips.Rewire(d, map);
+        }
+        AssetDatabase.SaveAssets();
+        return $"[Portal] shader patch: {slots} renderer slots + {keys} swap keys on {patchedShaders.Count} patched shaders";
+    }
+
+    static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+}
+
+public sealed class PortalShaderPatchBuild : IVRCSDKPreprocessAvatarCallback
+{
+    public int callbackOrder => 99850;   // after Thry's lock-on-upload (100), VRCFury and NDMF; before the bounds step (99900)
+
+    public bool OnPreprocessAvatar(GameObject avatar)
+    {
+        if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        try { Debug.Log(PortalShaderPatch.Apply(avatar)); return true; }
+        catch (Exception e)
+        {
+            // never upload a portal avatar whose cut doesn't work
+            Debug.LogError("[Portal] shader patch failed, build stopped: " + e.Message);
+            return false;
+        }
+    }
+}

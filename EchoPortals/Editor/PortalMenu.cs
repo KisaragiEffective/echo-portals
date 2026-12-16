@@ -1,0 +1,126 @@
+using System;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using VRC.SDK3.Dynamics.Constraint.Components;
+
+// Menu for the portal rig: three VRCFury toggles cloned from an existing toggle on the avatar (cloning keeps VRCFury's
+// SerializeReference content intact). Rest state = portal off, both portals frozen in the world.
+public static class PortalMenu
+{
+    const float Off = 100f;   // frames this far IN FRONT of their portal: no body point ever reaches the cut
+
+    public static string Add(GameObject root, string clipFolder, string menu = "Portal")
+    {
+        var rig = root.transform.Find(PortalBuilder.RigName) ?? throw new InvalidOperationException("build the portal rig first");
+        var pA = rig.Find("PortalA"); var pB = rig.Find("PortalB");
+        var frameA = pA.Find("FrameA"); var frameB = pB.Find("FrameB");
+        var flip = pB.Find("Flip"); var copy = pB.Find("Copy");
+        var rings = new[] { pA.Find("Ring"), pB.Find("Ring") };
+        var template = Template(root);
+
+        // rest state in the scene
+        frameA.localPosition = new Vector3(0, 0, Off); frameB.localPosition = new Vector3(0, 0, Off);
+        flip.gameObject.SetActive(false); copy.gameObject.SetActive(false);
+        foreach (var r in rings) r.gameObject.SetActive(false);
+        foreach (var p in new[] { pA, pB }) p.GetComponent<VRCParentConstraint>().FreezeToWorld = true;
+
+        EnsureFolder(clipFolder);
+        string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root.transform);
+        var on = Clip(clipFolder, "PortalOn", c =>
+        {
+            foreach (var t in new[] { flip, copy }.Concat(rings)) Set(c, P(t), typeof(GameObject), "m_IsActive", 1);
+            Set(c, P(frameA), typeof(Transform), "m_LocalPosition.z", -PortalBuilder.D);
+            Set(c, P(frameB), typeof(Transform), "m_LocalPosition.z", -PortalBuilder.D);
+        });
+        var placeA = Clip(clipFolder, "PlaceA", c => Set(c, P(pA), typeof(VRCParentConstraint), "FreezeToWorld", 0));
+        var placeB = Clip(clipFolder, "PlaceB", c => Set(c, P(pB), typeof(VRCParentConstraint), "FreezeToWorld", 0));
+
+        Toggle(template, rig.gameObject, $"{menu}/Portal On", on);
+        Toggle(template, pA.gameObject, $"{menu}/Place A (right hand)", placeA);
+        Toggle(template, pB.gameObject, $"{menu}/Place B (left hand)", placeB);
+        return $"menu {menu}: Portal On, Place A, Place B (" + (template ? $"cloned from {template.gameObject.name})" : "made with VRCFury's API)");
+    }
+
+    // test hook: true = ignore toggles on the avatar and always use VRCFury's public API
+    public static bool ForceApi;
+
+    // an existing VRCFury toggle with an animation clip, cloned so every VRCFury field keeps a valid value; null = none on
+    // the avatar, then new toggles are made with VRCFury's public API (com.vrcfury.api.FuryComponents.CreateToggle)
+    static MonoBehaviour Template(GameObject root) => ForceApi ? null :
+        root.GetComponentsInChildren<MonoBehaviour>(true).FirstOrDefault(c => c && c.GetType().FullName == "VF.Model.VRCFury"
+            && c.GetType().GetField("content")?.GetValue(c)?.GetType().Name == "Toggle"
+            && ((State(c)?.GetType().GetField("actions")?.GetValue(State(c)) as System.Collections.IList)?.Cast<object>().Any(a => a.GetType().Name == "AnimationClipAction") ?? false));
+
+    static void NewToggle(GameObject host, AnimationClip clip)
+    {
+        var api = Type.GetType("com.vrcfury.api.FuryComponents, com.vrcfury.api")
+                  ?? throw new InvalidOperationException("VRCFury's public API (com.vrcfury.api) wasn't found: update VRCFury");
+        try
+        {
+            var toggle = api.GetMethod("CreateToggle").Invoke(null, new object[] { host });
+            var actions = toggle.GetType().GetMethod("GetActions").Invoke(toggle, null);
+            actions.GetType().GetMethod("AddAnimationClip").Invoke(actions, new object[] { clip });
+        }
+        catch (System.Reflection.TargetInvocationException e) when (e.InnerException != null) { throw e.InnerException; }
+    }
+
+    public static void AddToggle(GameObject host, string name, AnimationClip clip, bool defaultOn = false, bool saved = false, bool localOnly = false, bool slider = false)
+    {
+        var root = host.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>(true).gameObject;
+        Toggle(Template(root), host, name, clip, defaultOn, saved, localOnly, slider);
+    }
+
+    static object State(MonoBehaviour c) { var content = c.GetType().GetField("content")?.GetValue(c); return content?.GetType().GetField("state")?.GetValue(content); }
+
+    static void Toggle(MonoBehaviour template, GameObject host, string name, AnimationClip clip, bool defaultOn = false, bool saved = false, bool localOnly = false, bool slider = false)
+    {
+        if (template)
+        {
+            UnityEditorInternal.ComponentUtility.CopyComponent(template);
+            UnityEditorInternal.ComponentUtility.PasteComponentAsNew(host);
+        }
+        else NewToggle(host, clip);
+        var c = host.GetComponents<MonoBehaviour>().Last(x => x && x.GetType().FullName == "VF.Model.VRCFury");
+        var content = c.GetType().GetField("content").GetValue(c);
+        void F(string f, object v) => content.GetType().GetField(f).SetValue(content, v);
+        F("name", name); F("slider", slider); F("saved", saved); F("defaultOn", defaultOn); F("useGlobalParam", false); F("globalParam", "");
+        F("enableIcon", false); F("defaultSliderValue", 0f); F("includeInRest", false); F("exclusiveOffState", false); F("enableExclusiveTag", false);
+        void Opt(string f, object v) => content.GetType().GetField(f)?.SetValue(content, v);   // fields a cloned user toggle may carry
+        Opt("securityEnabled", false); Opt("enableDriveGlobalParam", false); Opt("hasExitTime", false);
+        F("separateLocal", false); F("hasTransition", false); F("holdButton", false); F("invertRestLogic", false); F("resetPhysbones", new System.Collections.Generic.List<GameObject>());
+        var actions = (System.Collections.IList)State(c).GetType().GetField("actions").GetValue(State(c));
+        var action = actions.Cast<object>().First(a => a.GetType().Name == "AnimationClipAction");
+        actions.Clear(); actions.Add(action);
+        action.GetType().GetField("localOnly")?.SetValue(action, localOnly);
+        action.GetType().GetField("remoteOnly")?.SetValue(action, false);
+        var guidClip = action.GetType().GetField("clip").GetValue(action);
+        string path = AssetDatabase.GetAssetPath(clip);
+        guidClip.GetType().GetField("objRef").SetValue(guidClip, clip);
+        guidClip.GetType().GetField("id").SetValue(guidClip, AssetDatabase.AssetPathToGUID(path) + "|" + path);
+        EditorUtility.SetDirty(c);
+    }
+
+    static AnimationClip Clip(string folder, string name, Action<AnimationClip> fill)
+    {
+        // reinstall: refill the existing clip (same GUID) instead of piling up "PlaceA 1", "PlaceA 2", ...
+        var path = $"{folder}/{name}.anim";
+        var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(path);
+        if (clip) { clip.ClearCurves(); fill(clip); EditorUtility.SetDirty(clip); return clip; }
+        clip = new AnimationClip { name = name };
+        fill(clip);
+        AssetDatabase.CreateAsset(clip, path);
+        return clip;
+    }
+
+    static void Set(AnimationClip c, string path, Type type, string prop, float v) =>
+        AnimationUtility.SetEditorCurve(c, EditorCurveBinding.FloatCurve(path, type, prop), AnimationCurve.Constant(0, 1f / 60f, v));
+
+    static void EnsureFolder(string path)
+    {
+        if (AssetDatabase.IsValidFolder(path)) return;
+        var parent = System.IO.Path.GetDirectoryName(path).Replace('\\', '/');
+        EnsureFolder(parent);
+        AssetDatabase.CreateFolder(parent, System.IO.Path.GetFileName(path));
+    }
+}

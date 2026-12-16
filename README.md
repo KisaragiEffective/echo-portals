@@ -1,41 +1,92 @@
 # Echo Portals
 
-**Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Will be free and open source (MIT).
+**Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: early prototype. The code isn't published yet.** It works in game on the test avatar, and people in the instance
-see it too. This repo is here first so you can **star or watch it** and hear when the first release is out.
+**Status: early prototype, first code release.** It works in game on the test avatars, and people in the instance
+see it too. Expect rough edges, and back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](docs/rings.png)
 
-## What it does today
+## What it does
 
 - **Place the rings with your hands.** Turn on *Place A* and the blue ring rides just in front of your right palm; turn it
   off and the ring stays where it is in the world. *Place B* does the same for the orange ring with your left hand.
-  Walls, floor, ceiling, any angle.
+  Walls, floor, ceiling, any angle. The *Reach* slider pushes the ring up to 5 m out from your hand while you place it.
 - **Reach through.** Whatever goes into the blue ring comes out of the orange one. Only what's inside the ring is cut,
   so your other arm right next to it stays normal.
+- **Your whole outfit comes along.** Clothing that's switched off by default is set up too, so it still works
+  when you switch it on later.
 - **Your face comes through.** Face tracking, talking and blinking carry over to the side that comes out, and menu
   changes (like hair colour) follow along.
+- **Swap direction** turns blue and orange around, so you can go through the other way without placing them again.
 - **See-through window** (only you see it): look into one ring and you see out of the other.
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
-- **Menu:** Portal On, Place A, Place B, Upright (keep the rings standing straight), Window.
+- **Menu:** Portal On, Place A, Place B, Reach, Swap direction, Upright (keep the rings standing straight), Window.
 
-## Requirements (planned for the first release)
+## Requirements
 
-- A PC avatar in the Unity 2022.3 version VRChat uses, with the **VRChat Avatars SDK** (tested with 3.10.6).
-- [VRCFury](https://vrcfury.com) (free, tested with 1.1437.0).
+- A PC avatar in the Unity 2022.3 version VRChat uses, with the **VRChat Avatars SDK** (tested with 3.10.5 and 3.10.6).
+- [VRCFury](https://vrcfury.com) (free, tested with 1.1437.0). The portal menu, toggles and face links are VRCFury
+  components. Much newer VRCFury versions may need an Echo Portals update.
 - [Poiyomi](https://www.poiyomi.com) shaders on every part of the avatar that should go through the portal.
-  Tested with Poiyomi Pro 10 and 11 and Poiyomi Toon 9.3. The free Poiyomi Toon 10 is planned.
-  Parts on other shaders stay on your side of the portal.
+  Tested with the free Poiyomi Toon 10.0.29, Poiyomi Toon 9.3, and Poiyomi Pro 10 and 11.
+  Parts on other shaders stay on your side of the portal and are hidden on the side that comes out.
+- A humanoid rig with Chest, Head and the index, middle and little finger bones mapped on both hands.
 - Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal.
 - **PC only.** VRChat doesn't allow Poiyomi or avatar cameras on Android / Quest.
 
+## Install
+
+1. Back up your project (or commit it, if it's in git).
+2. Copy the `EchoPortals` folder from this repo into your project's `Assets` folder, so you have
+   `Assets/EchoPortals/Editor` and `Assets/EchoPortals/Shaders`. To update later, replace only those two folders:
+   `Assets/EchoPortals/Generated` holds your install and must stay.
+3. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
+4. Choose **Tools > Echo Portals > Install on selected avatar**.
+5. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
+   off by default, also covered), any part that can't be cut, and the menu that was added.
+
+Everything the installer creates goes into `Assets/EchoPortals/Generated/<avatar name>`. Before it changes anything
+it saves `install-record.json` there, so it can be removed again.
+
+## Check before uploading
+
+1. Enter play mode with the avatar in the scene.
+2. Select it and choose **Tools > Echo Portals > Check selected avatar (play mode)**.
+3. Every check line should say OK, and "POIYOMI WITHOUT CUT" should be 0. The check looks for:
+   - menu toggles that don't reach the side that comes out;
+   - materials a menu can show on a portal part without the cut;
+   - menu animations the portal would break;
+   - clothing a menu can show that isn't set up for the portal;
+   - toggles that would fight over the copy.
+
+## Upload
+
+Upload as usual from the VRChat SDK panel. If something would come out broken, the build stops with an error that
+starts with `[Portal]` and nothing is uploaded. That happens when:
+
+- your Poiyomi version's dissolve code isn't recognised;
+- a menu swaps an uncut Poiyomi material onto a portal part (install again to convert it);
+- one of your own animations couldn't be pointed at the build copy;
+- a material couldn't be locked, or the patched shader doesn't compile.
+
+Your own clips, controllers and materials are never edited at build time. The build works on copies in
+`Assets/_PortalPatched`, a cache you can delete while Unity is closed. The patched shaders are saved next to
+Poiyomi's own locked shaders.
+
+## Remove
+
+Choose **Tools > Echo Portals > Remove from selected avatar**. It puts every renderer and VRCFury Full Controller
+back the way the install record says, and deletes the portal rig. The files in
+`Assets/EchoPortals/Generated/<avatar name>` stay. Delete that folder yourself if you don't install again
+(installing again without deleting it works, but leaves numbered material copies behind).
+
 ## About Poiyomi
 
-This repo will never contain any Poiyomi files. The portal needs one extra line in Poiyomi's dissolve code; when you
-upload, the tool will add it to a copy of your own Poiyomi shader on your PC. Your Poiyomi install itself never changes. Echo Portals is not
-affiliated with Poiyomi.
+This repo contains no Poiyomi files. The portal needs one extra line in Poiyomi's dissolve code. When you upload,
+a build step adds that line to the locked copies of your shaders that Poiyomi's own optimizer makes for that upload.
+Your Poiyomi install itself never changes. Echo Portals is not affiliated with Poiyomi.
 
 ## Cost
 
@@ -45,17 +96,21 @@ times while it's on.
 
 ## Known limits
 
-- One way only: in through blue, out through orange.
+- One way at a time: in through blue, out through orange (*Swap direction* turns them around).
 - People who join after you placed the rings see them in the wrong spot until you place them again. VRChat has no way
   to tell a late joiner where something was placed.
+- People who block your shaders see a fallback that can't cut: the copy is hidden for them, and the part of you
+  inside the blue ring stays visible.
 - The window is one flat picture per ring (no 3D depth in VR) and can show things that sit just behind the far ring.
+- SPS toys are left out of the portal.
+- A mesh whose name is used twice on the avatar is left out and named in the report.
+- Installing again without deleting the Generated folder leaves numbered material copies behind. They work, but
+  they're clutter.
 
 ## Coming next
 
-- Going both ways.
 - Throwing portals instead of placing them.
 - Lighter on performance.
-- An install tool for any avatar, and a test on the free Poiyomi Toon 10.
 
 ## License
 

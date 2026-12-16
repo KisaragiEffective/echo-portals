@@ -1,0 +1,114 @@
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+// Setup guides:
+//  - an arrow in each ring: cyan points INTO A (where you go in), orange points OUT of B (where the copy comes out)
+//  - a level gauge on each ring (PortalLab/Ring shader): white bar = straight down, dark notch = ring bottom
+// Ring + arrow materials are real assets, so they survive the upload.
+// Also links the copy's face/body blendshapes to the wearer's (VRCFury BlendShape Link) so face tracking,
+// visemes and blinking reach the copy.
+public static class PortalGuides
+{
+    const string Folder = PortalPaths.Shared + "/Guides";
+    static readonly Color Cyan = new Color(0.3f, 0.85f, 1f), Orange = new Color(1f, 0.5f, 0.1f);
+
+    public static Material Mat(string name, Color col, bool level)
+    {
+        PortalPaths.Ensure(Folder);
+        var path = $"{Folder}/{name}.mat";
+        var m = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (!m) { m = new Material(Shader.Find("PortalLab/Ring")); AssetDatabase.CreateAsset(m, path); }
+        m.shader = Shader.Find("PortalLab/Ring");
+        m.SetColor("_Color", col); m.SetFloat("_Level", level ? 1 : 0);
+        EditorUtility.SetDirty(m);
+        return m;
+    }
+
+    public static Material RingMat(string portal) => portal == "PortalB" ? Mat("RingB", Orange, true) : Mat("RingA", Cyan, true);
+
+    // shaft + cone along +z, tip at +0.12
+    public static Mesh Arrow()
+    {
+        var path = $"{Folder}/PortalArrow.asset";
+        var existing = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+        if (existing) return existing;
+        const int n = 12; const float r = 0.008f, R = 0.026f, z0 = -0.1f, z1 = 0.05f, z2 = 0.12f;
+        var v = new List<Vector3>(); var t = new List<int>();
+        void Ring(float rad, float z) { for (int i = 0; i < n; i++) { float a = i * Mathf.PI * 2 / n; v.Add(new Vector3(Mathf.Cos(a) * rad, Mathf.Sin(a) * rad, z)); } }
+        void Band(int a, int b) { for (int i = 0; i < n; i++) { int j = (i + 1) % n; t.AddRange(new[] { a + i, b + i, a + j, a + j, b + i, b + j }); } }
+        void Cap(int a, Vector3 c, bool flip) { int ci = v.Count; v.Add(c); for (int i = 0; i < n; i++) { int j = (i + 1) % n; if (flip) t.AddRange(new[] { ci, a + j, a + i }); else t.AddRange(new[] { ci, a + i, a + j }); } }
+        Ring(r, z0); Ring(r, z1); Ring(R, z1);                 // 0, n, 2n
+        Band(0, n);
+        Cap(0, new Vector3(0, 0, z0), false);
+        Cap(2 * n, new Vector3(0, 0, z1), false);
+        int tipBase = 2 * n; int tip = v.Count; v.Add(new Vector3(0, 0, z2));
+        for (int i = 0; i < n; i++) { int j = (i + 1) % n; t.AddRange(new[] { tipBase + i, tip, tipBase + j }); }
+        var m = new Mesh { name = "PortalArrow", vertices = v.ToArray(), triangles = t.ToArray() };
+        m.RecalculateNormals(); m.RecalculateBounds();
+        PortalPaths.Ensure(Folder);
+        AssetDatabase.CreateAsset(m, path);
+        return m;
+    }
+
+    public static string Apply(GameObject root)
+    {
+        var log = new System.Text.StringBuilder();
+        foreach (var name in new[] { "PortalA", "PortalB" })
+        {
+            var ring = root.transform.Find($"{PortalBuilder.RigName}/{name}/Ring");
+            if (!ring) { log.AppendLine($"no {name}/Ring"); continue; }
+            ring.GetComponent<Renderer>().sharedMaterial = RingMat(name);
+            var arrow = ring.Find("Arrow");
+            if (!arrow)
+            {
+                arrow = new GameObject("Arrow", typeof(MeshFilter), typeof(MeshRenderer)).transform;
+                arrow.SetParent(ring, false);
+            }
+            arrow.GetComponent<MeshFilter>().sharedMesh = Arrow();
+            bool isB = name == "PortalB";
+            arrow.GetComponent<Renderer>().sharedMaterial = isB ? Mat("ArrowB", Orange, false) : Mat("ArrowA", Cyan, false);
+            // +z = into the portal: A's arrow points in, B's points out
+            arrow.localPosition = Vector3.zero; arrow.localRotation = isB ? Quaternion.Euler(0, 180, 0) : Quaternion.identity; arrow.localScale = Vector3.one;
+            EditorUtility.SetDirty(ring.gameObject);
+            log.AppendLine($"{name}: ring gauge + arrow {(isB ? "out" : "in")}");
+        }
+        log.AppendLine(LinkFace(root));
+        AssetDatabase.SaveAssets();
+        return log.ToString();
+    }
+
+    // VRCFury BlendShape Link from each wearer skin to its copy (face tracking, visemes, eyelids, toggles)
+    public static string LinkFace(GameObject root)
+    {
+        var copyRoot = root.transform.Find($"{PortalBuilder.RigName}/PortalB/Copy");
+        if (!copyRoot) return "no Copy";
+        var vfType = System.Type.GetType("VF.Model.VRCFury, VRCFury");
+        var linkType = System.Type.GetType("VF.Model.Feature.BlendShapeLink, VRCFury");
+        var skinType = System.Type.GetType("VF.Model.Feature.BlendShapeLink+LinkSkin, VRCFury");
+        if (vfType == null || linkType == null || skinType == null) return "VRCFury types not found";
+        var contentField = vfType.GetField("content", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        var done = new List<string>();
+        foreach (var copy in copyRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (!copy.sharedMesh || copy.sharedMesh.blendShapeCount == 0) continue;
+            // existing link for this skin?
+            bool has = copyRoot.GetComponents(vfType).Any(c => { var f = contentField.GetValue(c); return f != null && f.GetType() == linkType && (string)linkType.GetField("baseObj").GetValue(f) == copy.name; });
+            if (has) { done.Add(copy.name + " (kept)"); continue; }
+            var link = System.Activator.CreateInstance(linkType);
+            linkType.GetField("baseObj").SetValue(link, copy.name);
+            linkType.GetField("includeAll").SetValue(link, true);
+            linkType.GetField("exactMatch").SetValue(link, true);
+            var skin = System.Activator.CreateInstance(skinType);
+            skinType.GetField("renderer").SetValue(skin, copy);
+            var list = (System.Collections.IList)linkType.GetField("linkSkins").GetValue(link);
+            list.Add(skin);
+            var comp = copyRoot.gameObject.AddComponent(vfType);
+            contentField.SetValue(comp, link);
+            EditorUtility.SetDirty(comp);
+            done.Add(copy.name);
+        }
+        return "blendshape links: " + string.Join(", ", done);
+    }
+}
