@@ -24,7 +24,8 @@ see it too. Expect rough edges, and back up your project before you install.
 - **See-through window** (only you see it): look into one ring and you see out of the other.
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
-- **Menu:** Portal On, Place A, Place B, Reach, Swap direction, Upright (keep the rings standing straight), Window.
+- **Menu:** Portal On, Place A, Place B, Reach, Swap direction, Upright (keep the rings standing straight), Window,
+  Arrows (show or hide the in/out arrows).
 
 ## Requirements
 

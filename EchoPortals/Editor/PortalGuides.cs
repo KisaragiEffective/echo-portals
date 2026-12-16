@@ -12,7 +12,7 @@ using UnityEngine;
 public static class PortalGuides
 {
     const string Folder = PortalPaths.Shared + "/Guides";
-    static readonly Color Cyan = new Color(0.3f, 0.85f, 1f), Orange = new Color(1f, 0.5f, 0.1f);
+    static readonly Color Cyan = new Color(0.3f, 0.85f, 1f), Orange = new Color(1f, 92f / 255f, 0f);   // B = Neon Orange #FF5C00
 
     public static Material Mat(string name, Color col, bool level)
     {
@@ -24,6 +24,25 @@ public static class PortalGuides
         m.SetColor("_Color", col); m.SetFloat("_Level", level ? 1 : 0);
         EditorUtility.SetDirty(m);
         return m;
+    }
+
+    // menu toggle for the in/out arrows: saved, on by default. The scene rest state hides them; the toggle's clip shows them.
+    public static string ArrowsToggle(GameObject root, string clipFolder, string menu = "Portal")
+    {
+        var rig = root.transform.Find(PortalBuilder.RigName) ?? throw new System.InvalidOperationException("build the portal rig first");
+        var arrows = new[] { "PortalA", "PortalB" }.Select(n => rig.Find($"{n}/Ring/Arrow")).Where(t => t).ToArray();
+        if (arrows.Length == 0) return "no arrows to toggle";
+        PortalPaths.Ensure(clipFolder);
+        var clip = PortalMenu.Clip(clipFolder, "Arrows", c =>
+        {
+            foreach (var a in arrows)
+                AnimationUtility.SetEditorCurve(c, EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(a, root.transform), typeof(GameObject), "m_IsActive"),
+                    AnimationCurve.Constant(0, 1f / 60f, 1));
+        });
+        foreach (var a in arrows) { a.gameObject.SetActive(false); EditorUtility.SetDirty(a.gameObject); }
+        if (!PortalMenu.HasToggle(rig.gameObject, $"{menu}/Arrows"))
+            PortalMenu.AddToggle(rig.gameObject, $"{menu}/Arrows", clip, defaultOn: true, saved: true);
+        return $"toggle {menu}/Arrows (default on, saved) shows {arrows.Length} arrows";
     }
 
     public static Material RingMat(string portal) => portal == "PortalB" ? Mat("RingB", Orange, true) : Mat("RingA", Cyan, true);

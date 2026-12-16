@@ -101,7 +101,11 @@ public static class PortalMenu
         EditorUtility.SetDirty(c);
     }
 
-    static AnimationClip Clip(string folder, string name, Action<AnimationClip> fill)
+    public static bool HasToggle(GameObject host, string name) =>
+        host.GetComponents<MonoBehaviour>().Any(m => m && m.GetType().FullName == "VF.Model.VRCFury"
+            && m.GetType().GetField("content")?.GetValue(m) is object c && c.GetType().GetField("name")?.GetValue(c) as string == name);
+
+    public static AnimationClip Clip(string folder, string name, Action<AnimationClip> fill)
     {
         // reinstall: refill the existing clip (same GUID) instead of piling up "PlaceA 1", "PlaceA 2", ...
         var path = $"{folder}/{name}.anim";

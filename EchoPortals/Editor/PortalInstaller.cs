@@ -85,6 +85,7 @@ public static class PortalInstaller
         var log = new System.Text.StringBuilder();
         log.AppendLine(PortalBuilder.Build(root, work + "/Mats"));
         log.AppendLine(PortalMenu.Add(root, work + "/Clips"));
+        log.AppendLine(PortalGuides.ArrowsToggle(root, work + "/Clips"));
         log.AppendLine(PortalPlacement.Apply(root, 0.12f, work + "/Clips"));
         log.AppendLine(PortalWindow.Build(root));
         log.AppendLine(PortalDirection.Apply(root, work + "/Clips"));
