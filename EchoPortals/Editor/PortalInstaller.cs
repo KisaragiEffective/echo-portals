@@ -88,6 +88,7 @@ public static class PortalInstaller
         log.AppendLine(PortalGuides.ArrowsToggle(root, work + "/Clips"));
         log.AppendLine(PortalPlacement.Apply(root, 0.12f, work + "/Clips"));
         log.AppendLine(PortalWindow.Build(root));
+        log.AppendLine(PortalCloneView.Build(root, work + "/Clips"));
         log.AppendLine(PortalDirection.Apply(root, work + "/Clips"));
         EditorUtility.SetDirty(root);
         UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);

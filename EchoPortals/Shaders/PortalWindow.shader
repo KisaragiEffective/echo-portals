@@ -9,12 +9,14 @@ Shader "PortalLab/Window"
         _MainTex ("View through the other portal", 2D) = "black" {}
         _TanHalfFov ("tan(fov/2) of the window camera", Float) = 1.428148
         _RTSize ("Window camera target size (px)", Float) = 1023
+        _ZTest ("ZTest (4 = normal, 8 = always on top)", Float) = 4
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry" "VRCFallback"="Hidden" }
         Cull Off
         ZWrite On
+        ZTest [_ZTest]
         Pass
         {
             CGPROGRAM

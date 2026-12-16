@@ -22,10 +22,12 @@ see it too. Expect rough edges, and back up your project before you install.
   changes (like hair colour) follow along.
 - **Swap direction** turns blue and orange around, so you can go through the other way without placing them again.
 - **See-through window** (only you see it): look into one ring and you see out of the other.
+- **Clone view** (only you see it, off by default): put your head through the blue ring and you see through the
+  eyes of the copy that comes out of the orange one. It's a flat picture in front of your eyes (no 3D depth in VR).
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
 - **Menu:** Portal On, Place A, Place B, Reach, Swap direction, Upright (keep the rings standing straight), Window,
-  Arrows (show or hide the in/out arrows).
+  Arrows (show or hide the in/out arrows), Clone view.
 
 ## Requirements
 
@@ -95,7 +97,7 @@ Your Poiyomi install itself never changes. Echo Portals is not affiliated with P
 
 It's heavy. A second copy of your body is what comes out of the orange ring, so on the test avatar it roughly doubles
 polygons, skinned meshes and material slots (VRChat rank: Very Poor). The see-through window draws the scene two more
-times while it's on.
+times while it's on. Clone view draws it once more while your head is through.
 
 ## Known limits
 
