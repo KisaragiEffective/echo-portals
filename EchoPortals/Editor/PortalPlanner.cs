@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+using VRC.Dynamics;
+using VRC.SDK3.Avatars.Components;
+
+// Echo Portals planner: pick how many orange exits, the clone and full portaling, see what each costs against VRChat's limits
+// before anything is built, then Apply. Every extra "body" (an orange exit, the clone's two, the way back) is a full copy of
+// your portal meshes driven by one constraint per moving bone, so the constraint limit (2,000) is what runs out first.
+public class PortalPlanner : EditorWindow
+{
+    public const int ConstraintCap = 2000, ContactCap = 256;
+    // VRChat PC performance ranks: the most allowed for "Poor"; past it is "Very Poor" (still uploads; people who hide
+    // Very Poor avatars see your fallback instead)
+    const int PoorSkins = 16, PoorSlots = 32, PoorTris = 70000, PoorConstraints = 350, PoorContacts = 32;
+
+    GameObject avatar;
+    int exits = 1; bool clone, full;
+    bool planLoaded;
+    Vector2 scroll;
+
+    [MenuItem("Tools/Echo Portals/Planner (what fits, what it costs)")]
+    static void Open() { var w = GetWindow<PortalPlanner>("Echo Portals planner"); w.minSize = new Vector2(420, 520); }
+
+    void OnSelectionChange() { Repaint(); }
+
+    // ---- what the avatar has now ------------------------------------------------------------------------------------
+    public sealed class Now
+    {
+        public Transform rig;
+        public int exits; public bool clone, full;
+        public int bodyCopies;
+        public int constraints, contacts, skins, slots, tris;
+        public int portalSkins, portalSlots, portalTris, perCopyConstraints;
+        public bool sps;
+        // the last test or upload build of this avatar (EditorPrefs, written by PortalBuildBounds)
+        public bool built; public int builtConstraints, builtContacts, builtExits, builtExitContacts; public bool builtFull; public int builtFullContacts; public string builtAt;
+    }
+
+    public static string BuildKey(string avatarName) => "EchoPortals.LastBuild." + avatarName.Replace("(Clone)", "").Trim();
+
+    static int Tris(Mesh m) { if (!m) return 0; int n = 0; for (int i = 0; i < m.subMeshCount; i++) n += (int)m.GetIndexCount(i) / 3; return n; }
+
+    public static Now Measure(GameObject root)
+    {
+        var n = new Now { rig = root.transform.Find(PortalBuilder.RigName) };
+        var renderers = root.GetComponentsInChildren<Renderer>(true).Where(r => r is SkinnedMeshRenderer || r is MeshRenderer).ToList();
+        n.skins = renderers.Count(r => r is SkinnedMeshRenderer);
+        n.slots = renderers.Sum(r => r.sharedMaterials.Length);
+        n.tris = renderers.Sum(r => Tris(r is SkinnedMeshRenderer s ? s.sharedMesh : r.GetComponent<MeshFilter>() ? r.GetComponent<MeshFilter>().sharedMesh : null));
+        n.constraints = root.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length + root.GetComponentsInChildren<UnityEngine.Animations.IConstraint>(true).Length;
+        n.contacts = root.GetComponentsInChildren<ContactBase>(true).Length;
+        n.sps = root.GetComponentsInChildren<MonoBehaviour>(true).Any(m => m && (m.GetType().Name == "VRCFuryHapticSocket" || m.GetType().Name == "VRCFuryHapticPlug"));
+        if (!n.rig) return n;
+        n.exits = PortalExits.All(n.rig).Count;
+        n.clone = n.rig.Find("Clone1");
+        n.full = PortalFull.Installed(n.rig);
+        n.bodyCopies = PortalExits.BodyCopies(n.rig);
+        var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => !s.transform.IsChildOf(n.rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
+        n.portalSkins = wearer.Count; n.portalSlots = wearer.Sum(s => s.sharedMaterials.Length); n.portalTris = wearer.Sum(s => Tris(s.sharedMesh));
+        var flip = n.rig.Find("PortalB/Flip");
+        n.perCopyConstraints = flip ? flip.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length : 0;
+        var rec = EditorPrefs.GetString(BuildKey(root.name), "").Split('|');
+        if (rec.Length >= 6 && int.TryParse(rec[0], out var bc) && int.TryParse(rec[1], out var bk) && int.TryParse(rec[2], out var be) && int.TryParse(rec[3], out var bx))
+        { n.built = true; n.builtConstraints = bc; n.builtContacts = bk; n.builtExits = be; n.builtExitContacts = bx; int.TryParse(rec[4], out n.builtFullContacts); n.builtFull = n.builtFullContacts > 0; n.builtAt = rec[5]; }
+        return n;
+    }
+
+    // ---- what a plan costs -------------------------------------------------------------------------------------------
+    public sealed class Cost { public int copies, constraints, contacts, skins, slots, tris; }
+
+    public static Cost Plan(Now n, int exits, bool clone, bool full)
+    {
+        int copies = exits + (clone ? 2 : 0) + (full ? 1 : 0);
+        int dCopies = copies - n.bodyCopies;
+        int dTwin = (full ? 1 : 0) - (n.full ? 1 : 0);   // the twin is your meshes again on your own bones: meshes, no constraints
+        int dRings = ((clone ? 2 : 0) - (n.clone ? 2 : 0)) * 2;   // the clone's two rings follow their spots
+        return new Cost
+        {
+            copies = copies,
+            constraints = n.constraints + dCopies * n.perCopyConstraints + dRings,
+            // full portaling = orange sensor + 9 body probes. SPS goes through orange exit 1 only, so extra exits add no contacts;
+            // with a build on record start from its real count (SPS copies are only made at build)
+            contacts = n.built
+                ? n.builtContacts + ((full ? PortalFull.Contacts : 0) - (n.builtFull ? n.builtFullContacts : 0))
+                : n.contacts + (full ? PortalFull.Contacts : 0) - (n.full ? 1 : 0),   // in the scene only the sensor exists; the body probes come at build
+            skins = n.skins + (dCopies + dTwin) * n.portalSkins,
+            slots = n.slots + (dCopies + dTwin) * n.portalSlots,
+            tris = n.tris + (dCopies + dTwin) * n.portalTris,
+        };
+    }
+
+    // portal assets live next to the portal materials: <base>/Mats/..., <base>/Clips, <base>/Swaps
+    public static (string clips, string mats, string swaps) Folders(GameObject root, Transform rig)
+    {
+        var work = PortalInstaller.WorkFolder(root);   // the installer's own folders win (a user's "/Mats/" folder can't confuse it)
+        if (AssetDatabase.IsValidFolder(work + "/Clips")) return (work + "/Clips", work + "/Mats", work + "/Swaps");
+        var mat = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA")
+            .SelectMany(s => s.sharedMaterials).Select(AssetDatabase.GetAssetPath).FirstOrDefault(p => p.Contains("/Mats/"));
+        if (mat == null) { var w = PortalInstaller.WorkFolder(root); return (w + "/Clips", w + "/Mats", w + "/Swaps"); }
+        int i = mat.IndexOf("/Mats/", StringComparison.Ordinal);
+        var b = mat.Substring(0, i);
+        var rest = mat.Substring(i + "/Mats/".Length);
+        var matFolder = b + "/Mats" + (rest.Contains("/") && !rest.StartsWith("Copy/") && !rest.StartsWith("Swap/") ? "/" + rest.Substring(0, rest.IndexOf('/')) : "");
+        return (b + "/Clips", matFolder, b + "/Swaps");
+    }
+
+    // ---- window ------------------------------------------------------------------------------------------------------
+    void OnGUI()
+    {
+        scroll = EditorGUILayout.BeginScrollView(scroll);
+        var sel = Selection.activeGameObject ? Selection.activeGameObject.GetComponentInParent<VRCAvatarDescriptor>(true) : null;
+        if (!avatar && sel) avatar = sel.gameObject;
+        var picked = (GameObject)EditorGUILayout.ObjectField("Avatar", avatar, typeof(GameObject), true);
+        if (picked != avatar) { avatar = picked; planLoaded = false; }
+        if (!avatar || !avatar.GetComponent<VRCAvatarDescriptor>())
+        {
+            EditorGUILayout.HelpBox("Drag your avatar (the object with the VRC Avatar Descriptor) from the scene into the box above.", MessageType.Info);
+            EditorGUILayout.EndScrollView(); return;
+        }
+        if (EditorApplication.isPlayingOrWillChangePlaymode)
+        {
+            EditorGUILayout.HelpBox("Leave play mode to plan or change the portals.", MessageType.Info);
+            EditorGUILayout.EndScrollView(); return;
+        }
+        var now = Measure(avatar);
+        if (!now.rig)
+        {
+            EditorGUILayout.HelpBox("Echo Portals is not on this avatar yet. Install puts one blue and one orange portal on it; then come back here to add more.", MessageType.Info);
+            if (GUILayout.Button("Install Echo Portals", GUILayout.Height(28)))
+                Run(() => PortalInstaller.Install(avatar));
+            EditorGUILayout.EndScrollView(); return;
+        }
+        if (!planLoaded) { exits = Mathf.Max(1, now.exits); clone = now.clone; full = now.full; planLoaded = true; }
+
+        EditorGUILayout.LabelField("What you want", EditorStyles.boldLabel);
+        EditorGUILayout.LabelField($"Every extra body is a full copy of your portal meshes ({now.portalSkins} meshes, {now.portalSlots} material slots, {now.portalTris:N0} triangles) " +
+            $"moved by about {now.perCopyConstraints} constraints. They share your meshes and textures, so the download barely grows; " +
+            $"the limits are VRChat's 2,000 constraints and the performance rank.", EditorStyles.wordWrappedMiniLabel);
+        EditorGUILayout.Space(4);
+        exits = EditorGUILayout.IntSlider(new GUIContent("Orange exits", "Where what goes into blue comes out. Each one is one body copy."), exits, 1, PortalExits.Max);
+        EditorGUILayout.LabelField("Each orange exit: 1 body copy. Your hand into blue shows at every orange exit you have switched on.", EditorStyles.wordWrappedMiniLabel);
+        clone = EditorGUILayout.ToggleLeft(new GUIContent("Clone with its own portals", "A live copy of you standing where you put it, cut by its own blue ring."), clone);
+        EditorGUILayout.LabelField("The clone: 2 body copies (the clone itself + what comes out of its orange ring).", EditorStyles.wordWrappedMiniLabel);
+        full = EditorGUILayout.ToggleLeft(new GUIContent("Full portaling (the way back)", "Push into ORANGE and come out of BLUE too."), full);
+        EditorGUILayout.LabelField($"The way back: 1 body copy (what comes out of blue) + your meshes once more (cut at orange, no constraints) + {PortalFull.Contacts} contacts. " +
+            "One ring at a time: while something of yours is in orange, blue doesn't cut you. It works for you, not for the clone (that would be 2 more body copies).", EditorStyles.wordWrappedMiniLabel);
+
+        var c = Plan(now, exits, clone, full);
+        EditorGUILayout.Space(8);
+        EditorGUILayout.LabelField("What it costs", EditorStyles.boldLabel);
+        Bar($"Body copies: {c.copies} of {PortalExits.MaxCopies}", c.copies / (float)PortalExits.MaxCopies);
+        Bar($"Constraints: about {c.constraints:N0} of {ConstraintCap:N0} (the build trims some)", c.constraints / (float)ConstraintCap);
+        Bar(now.built ? $"Contacts: about {c.contacts} of {ContactCap} (from your build {now.builtAt})" : $"Contacts: {c.contacts} of {ContactCap}{(now.sps ? " + SPS copies at build" : "")}", c.contacts / (float)ContactCap);
+        Rank("Skinned meshes", c.skins, PoorSkins);
+        Rank("Material slots", c.slots, PoorSlots);
+        Rank("Triangles", c.tris, PoorTris);
+        Rank("Constraints (rank)", c.constraints, PoorConstraints);
+        Rank("Contacts (rank)", c.contacts, PoorContacts);
+        EditorGUILayout.LabelField("Very Poor still uploads. People who hide Very Poor avatars see your fallback.", EditorStyles.wordWrappedMiniLabel);
+        if (now.sps && !now.built) EditorGUILayout.HelpBox("SPS goes through orange exit 1: the build adds copies of your SPS contacts there, so the contact count here is low until you've built once (entering play mode counts). The build stops with a message if contacts pass 256.", MessageType.Info);
+
+        var errors = new List<string>();
+        if (c.copies > PortalExits.MaxCopies) errors.Add($"{c.copies} body copies is more than {PortalExits.MaxCopies}. Use fewer orange exits, or drop the clone or the way back.");
+        if (c.constraints > ConstraintCap) errors.Add($"About {c.constraints:N0} constraints: VRChat won't take more than {ConstraintCap:N0}. Use fewer bodies.");
+        if (c.contacts > ContactCap) errors.Add($"{c.contacts} contacts: VRChat won't take more than {ContactCap}.");
+        foreach (var e in errors) EditorGUILayout.HelpBox(e, MessageType.Error);
+
+        EditorGUILayout.Space(8);
+        bool changed = exits != Mathf.Max(1, now.exits) || clone != now.clone || full != now.full;
+        using (new EditorGUI.DisabledScope(!changed || errors.Count > 0))
+            if (GUILayout.Button(changed ? "Apply" : "Nothing to change", GUILayout.Height(28))) Apply(now);
+        EditorGUILayout.EndScrollView();
+    }
+
+    void Apply(Now now)
+    {
+        var (clips, mats, swaps) = Folders(avatar, now.rig);
+        Run(() =>
+        {
+            var log = new List<string>();
+            // removals first, so the shared budget has room for the additions
+            if (now.full && !full) log.Add(PortalFull.Remove(avatar, clips, mats, swaps));
+            if (now.clone && !clone) log.Add(PortalClone.Remove(avatar, 1, clips, mats, swaps));
+            if (exits < now.exits) log.Add(PortalExits.RemoveExtra(avatar, exits, clips));
+            if (exits > now.exits) log.Add(PortalExits.Add(avatar, exits, clips, mats, swaps));
+            if (!now.clone && clone) log.Add(PortalClone.Add(avatar, 1, clips, mats, swaps));
+            if (!now.full && full) log.Add(PortalFull.Add(avatar, clips, mats, swaps));
+            if (exits < now.exits) log.Add(PortalSwaps.Apply(avatar, mats, swaps).Trim());   // drop the removed exits' swap curves
+            AssetDatabase.SaveAssets();
+            return string.Join("\n", log);
+        });
+    }
+
+    void Run(Func<string> act)
+    {
+        try { Debug.Log("[Echo Portals] " + act()); }
+        catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
+        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(avatar.scene);
+        planLoaded = false;
+        Repaint();
+    }
+
+    static void Bar(string label, float fill)
+    {
+        var rect = EditorGUILayout.GetControlRect(false, 20);
+        EditorGUI.ProgressBar(rect, Mathf.Clamp01(fill), label + (fill > 1 ? "  (TOO MANY)" : ""));
+    }
+
+    static void Rank(string what, int count, int poor) =>
+        EditorGUILayout.LabelField(what, $"{count:N0}{(count > poor ? "  Very Poor" : "")}", count > poor ? EditorStyles.boldLabel : EditorStyles.label);
+}

@@ -70,7 +70,7 @@ public static class PortalBoneTrim
         // copied bones: a local-space parent constraint with one source, a wearer transform of the same name, under an
         // exit's Flip (PortalSps' own build copies and the hips copy follow rig objects, so they stay untouched)
         // exits' Flip, clone exits' Flip, clone bodies' Body
-        var flips = PortalExits.All(rig).Concat(PortalExits.Clones(rig)).SelectMany(e => new[] { e.Find("Flip"), e.Find("Body") }).Where(f => f).ToList();
+        var flips = PortalExits.All(rig).Concat(PortalExits.Clones(rig)).Concat(PortalExits.FullParts(rig)).SelectMany(e => new[] { e.Find("Flip"), e.Find("Body") }).Where(f => f).ToList();
         int removed = 0, kept = 0, scaleAdded = 0;
         foreach (var c in rig.GetComponentsInChildren<VRCParentConstraint>(true))
         {

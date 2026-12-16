@@ -178,7 +178,7 @@ public static class PortalCheck
             (int skins, int curves) Count(Transform c)
             {
                 var pre = AnimationUtility.CalculateTransformPath(c, root) + "/";
-                int n = clips.Sum(cl => AnimationUtility.GetCurveBindings(cl).Concat(AnimationUtility.GetObjectReferenceCurveBindings(cl)).Count(b => b.path.StartsWith(pre, StringComparison.Ordinal)));
+                int n = clips.Sum(cl => AnimationUtility.GetCurveBindings(cl).Concat(AnimationUtility.GetObjectReferenceCurveBindings(cl)).Count(b => b.path.StartsWith(pre, StringComparison.Ordinal) && b.propertyName != "material." + PortalShaderPatch.HideProp));
                 return (c.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length, n);
             }
             var first = Count(exitCopies[0]);

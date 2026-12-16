@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -99,6 +100,32 @@ public static class PortalMenu
         guidClip.GetType().GetField("objRef").SetValue(guidClip, clip);
         guidClip.GetType().GetField("id").SetValue(guidClip, AssetDatabase.AssetPathToGUID(path) + "|" + path);
         EditorUtility.SetDirty(c);
+    }
+
+    public static string FuryName(MonoBehaviour m) =>
+        m.GetType().GetField("content")?.GetValue(m) is object c ? c.GetType().GetField("name")?.GetValue(c) as string : null;
+
+    // removes the host's VRCFury components that match (toggles by name, full controllers by the controller GUID in their JSON)
+    public static int RemoveFury(GameObject host, Func<MonoBehaviour, bool> match)
+    {
+        var gone = host.GetComponents<MonoBehaviour>().Where(m => m && m.GetType().FullName == "VF.Model.VRCFury" && match(m)).ToArray();
+        foreach (var m in gone) UnityEngine.Object.DestroyImmediate(m);
+        return gone.Length;
+    }
+
+    // drops curves on removed objects (exact path, or anything under a path ending in "/") from the rig clips in a folder
+    public static int DropCurves(string clipFolder, IEnumerable<string> paths)
+    {
+        var list = paths.ToList(); int n = 0;
+        bool Gone(string p) => list.Any(x => x.EndsWith("/") ? p.StartsWith(x, StringComparison.Ordinal) : p == x);
+        foreach (var name in new[] { "PortalOn", "Reach", "Upright", "Arrows", "Size", "PlaceB" })
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"{clipFolder}/{name}.anim");
+            if (!clip) continue;
+            foreach (var b in AnimationUtility.GetCurveBindings(clip).Where(b => Gone(b.path)).ToArray()) { AnimationUtility.SetEditorCurve(clip, b, null); n++; }
+            EditorUtility.SetDirty(clip);
+        }
+        return n;
     }
 
     public static bool HasToggle(GameObject host, string name) =>

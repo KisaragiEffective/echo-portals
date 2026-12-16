@@ -1,3 +1,4 @@
+using System.Linq;
 using UnityEngine;
 using VRC.SDKBase.Editor.BuildPipeline;
 
@@ -23,6 +24,10 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         // last Echo Portals step: VRChat's hard caps, counted after the bone trim (every exit / clone adds a body copy)
         int cons = avatar.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length;
         int contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;
+        // for the planner: what this avatar really came to (SPS adds contacts only at build)
+        var exits = PortalExits.All(rig);
+        int exitContacts = exits.Sum(e => e.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length);
+        UnityEditor.EditorPrefs.SetString(PortalPlanner.BuildKey(avatar.name), $"{cons}|{contacts}|{exits.Count}|{exitContacts}|{(PortalFull.Installed(rig) ? avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Count(k => k.name == "PortalBodyProbe" || k.name == "FullSense") : 0)}|{System.DateTime.Now:yyyy-MM-dd HH:mm}");
         if (cons > 2000 || contacts > 256)
         {
             Debug.LogError($"[Portal] build stopped: {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +

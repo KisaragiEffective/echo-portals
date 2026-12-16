@@ -17,7 +17,7 @@ public static class PortalExits
     public const int Max = 4;   // every exit is a full body copy: skins, slots, one constraint per copied bone
     // shared budget with the clone (2 copies): ~330 constraints per copy on a full-body avatar, VRChat allows 2,000
     public const int MaxCopies = 5;
-    public static int BodyCopies(Transform rig) => All(rig).Count + 2 * rig.Cast<Transform>().Count(t => Regex.IsMatch(t.name, @"^Clone\d+$"));
+    public static int BodyCopies(Transform rig) => All(rig).Count + 2 * rig.Cast<Transform>().Count(t => Regex.IsMatch(t.name, @"^Clone\d+$")) + (rig.Find("PortalA/Rev") ? 1 : 0);
 
     // PortalB first, then PortalB2, PortalB3, ...
     public static List<Transform> All(Transform rig) => rig.Cast<Transform>()
@@ -29,7 +29,9 @@ public static class PortalExits
         .OrderBy(t => t.name, StringComparer.Ordinal).ToList();
 
     // every copy-renderer container: exits first (exit 1 = [0]), then clone bodies and clone exits
-    public static List<Transform> Copies(Transform rig) => All(rig).Concat(Clones(rig)).Select(e => e.Find("Copy")).Where(c => c).ToList();
+    // full portaling: the orange-cut twin of you (rig/Twin) and the reverse copy at blue (PortalA/Rev)
+    public static List<Transform> FullParts(Transform rig) => new[] { rig.Find("Twin"), rig.Find("PortalA/Rev") }.Where(t => t).ToList();
+    public static List<Transform> Copies(Transform rig) => All(rig).Concat(Clones(rig)).Concat(FullParts(rig)).Select(e => e.Find("Copy")).Where(c => c).ToList();
 
     static readonly HashSet<string> Keep = new HashSet<string> { "Ring", "FrameB", "Size", "Flip", "Copy" };
 
@@ -125,6 +127,43 @@ public static class PortalExits
             done.Add($"Exit {i}");
         }
         return done.Count == 0 ? "no extra exits" : "toggles (default off, saved): " + string.Join(", ", done);
+    }
+
+    // back down to `keep` orange exits (1 = just PortalB): deletes PortalB<i> / SpotB<i> above it, their curves in the rig
+    // clips and their "Exit <i>" toggles. The PlaceB<i> / Exit<i> clip files stay (reused if the exit is added again).
+    public static string RemoveExtra(GameObject root, int keep, string clipFolder, string menu = "Portal")
+    {
+        var rig = root.transform.Find(PortalBuilder.RigName) ?? throw new InvalidOperationException("no portal rig");
+        var gone = All(rig).Skip(Math.Max(1, keep)).ToList();
+        if (gone.Count == 0) return "no extra exits to remove";
+        var names = gone.Select(g => g.name).ToList();
+        var paths = new List<string>();
+        foreach (var e in gone)
+        {
+            int i = int.Parse(e.name.Substring("PortalB".Length));
+            paths.Add(AnimationUtility.CalculateTransformPath(e, root.transform) + "/");
+            var spot = rig.Find("SpotB" + i);
+            if (spot) { paths.Add(AnimationUtility.CalculateTransformPath(spot, root.transform)); UnityEngine.Object.DestroyImmediate(spot.gameObject); }
+            paths.Add(AnimationUtility.CalculateTransformPath(e, root.transform));
+            var vf = Type.GetType("VF.Model.VRCFury, VRCFury");
+            foreach (var c in rig.GetComponents(vf))
+            {
+                var content = c.GetType().GetField("content")?.GetValue(c);
+                if (content?.GetType().GetField("name")?.GetValue(content) as string == $"{menu}/Exit {i}") UnityEngine.Object.DestroyImmediate(c);
+            }
+            UnityEngine.Object.DestroyImmediate(e.gameObject);
+        }
+        bool Gone(string p) => paths.Any(x => x.EndsWith("/") ? p.StartsWith(x, StringComparison.Ordinal) : p == x);
+        int curves = 0;
+        foreach (var n in new[] { "PortalOn", "Reach", "Upright", "Arrows", "Size" })
+        {
+            var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"{clipFolder}/{n}.anim");
+            if (!clip) continue;
+            foreach (var b in AnimationUtility.GetCurveBindings(clip).Where(b => Gone(b.path)).ToArray()) { AnimationUtility.SetEditorCurve(clip, b, null); curves++; }
+            EditorUtility.SetDirty(clip);
+        }
+        AssetDatabase.SaveAssets();
+        return $"removed {string.Join(", ", names)} ({curves} rig clip curves)";
     }
 
     static void StripVrcFury(Transform t)

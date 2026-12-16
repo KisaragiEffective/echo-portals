@@ -46,7 +46,12 @@ public static class PortalMirror
                     bool onOff = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled";
                     if (!mat && !onOff) continue;
                     var curve = AnimationUtility.GetEditorCurve(clip, b);
-                    foreach (var cp in CopyPaths(s)) Add(EditorCurveBinding.FloatCurve(cp, b.type, b.propertyName), curve);
+                    // full portaling's hide switch: only the orange exits' copies go with your normal set (they show what
+                    // went into blue); the clone, the reverse copy and the orange-cut twin have their own switching
+                    var targets = b.propertyName == "material." + PortalShaderPatch.HideProp
+                        ? PortalExits.All(rig).Select(e => e.Find("Copy/" + s.name)).Where(t => t).Select(t => AnimationUtility.CalculateTransformPath(t, root))
+                        : CopyPaths(s);
+                    foreach (var cp in targets) Add(EditorCurveBinding.FloatCurve(cp, b.type, b.propertyName), curve);
                 }
                 else if (b.type == typeof(GameObject) && b.propertyName == "m_IsActive")
                 {

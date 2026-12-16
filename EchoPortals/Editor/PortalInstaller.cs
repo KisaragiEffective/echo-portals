@@ -71,6 +71,20 @@ public static class PortalInstaller
         UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
     }
 
+    [MenuItem("Tools/Echo Portals/Add full portaling (the way back too)")]
+    static void AddFullMenu()
+    {
+        var root = Selected();
+        var rig = root ? root.transform.Find(PortalBuilder.RigName) : null;
+        if (!rig) { EditorUtility.DisplayDialog("Echo Portals", "Select an avatar that has Echo Portals installed.", "OK"); return; }
+        if (PortalFull.Installed(rig)) { EditorUtility.DisplayDialog("Echo Portals", "Full portaling is already on this avatar.", "OK"); return; }
+        if (PortalExits.BodyCopies(rig) + 1 > PortalExits.MaxCopies) { EditorUtility.DisplayDialog("Echo Portals", $"No room: {PortalExits.MaxCopies} body copies in all is the most (each orange exit is one, the clone is two, full portaling is one). Remove an orange exit first.", "OK"); return; }
+        var work = WorkFolder(root);
+        try { Debug.Log("[Echo Portals] " + PortalFull.Add(root, work + "/Clips", work + "/Mats", work + "/Swaps")); EditorUtility.DisplayDialog("Echo Portals", "Full portaling added. Menu: Portal > Full portaling.\nOne ring at a time: whichever ring you are in wins.", "OK"); }
+        catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
+        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
+    }
+
     [MenuItem("Tools/Echo Portals/Check selected avatar (play mode)")]
     static void CheckMenu()
     {

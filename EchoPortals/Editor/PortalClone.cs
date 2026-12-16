@@ -20,6 +20,24 @@ public static class PortalClone
 {
     public const int Max = 1;   // constraint budget: 2 body copies each
 
+    public static string Remove(GameObject root, int index, string clipFolder, string matFolder, string swapFolder, string menu = "Portal")
+    {
+        var rig = root.transform.Find(PortalBuilder.RigName);
+        if (!rig || !rig.Find("Clone" + index)) return $"no clone {index} to remove";
+        string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root.transform);
+        var parts = new[] { "Clone", "CloneA", "CloneB", "SpotCA", "SpotCB" }.Select(n => rig.Find(n + index)).Where(t => t).ToList();
+        if (!rig.Cast<Transform>().Any(t => t.name.StartsWith("Clone") && t.name != "Clone" + index && System.Text.RegularExpressions.Regex.IsMatch(t.name, @"^Clone\d+$")) && rig.Find("HipsRel"))
+            parts.Add(rig.Find("HipsRel"));
+        var paths = parts.SelectMany(t => new[] { P(t), P(t) + "/" }).ToList();
+        foreach (var t in parts) UnityEngine.Object.DestroyImmediate(t.gameObject);
+        int fury = PortalMenu.RemoveFury(rig.gameObject, m => (PortalMenu.FuryName(m) ?? "").StartsWith($"{menu}/Clone {index}/", StringComparison.Ordinal));
+        foreach (var n in new[] { $"Clone{index}", $"PlaceClone{index}", $"PlaceCA{index}", $"PlaceCB{index}" }) AssetDatabase.DeleteAsset($"{clipFolder}/{n}.anim");
+        int curves = PortalMenu.DropCurves(clipFolder, paths);
+        var swaps = PortalSwaps.Apply(root, matFolder, swapFolder).Trim();
+        AssetDatabase.SaveAssets();
+        return $"clone {index} removed ({parts.Count} parts, {fury} VRCFury components, {curves} clip curves); {swaps}";
+    }
+
     public static string Add(GameObject root, int index, string clipFolder, string matFolder, string swapFolder, string menu = "Portal")
     {
         if (index < 1 || index > Max) throw new ArgumentOutOfRangeException(nameof(index), $"1..{Max} clones");
