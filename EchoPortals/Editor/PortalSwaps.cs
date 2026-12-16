@@ -20,7 +20,7 @@ public static class PortalSwaps
         Folder = swapFolder; MatFolder = matFolder + "/Swap";
         var log = new System.Text.StringBuilder();
         var rig = root.transform.Find(PortalBuilder.RigName);
-        var copyRoot = rig.Find("PortalB/Copy");
+        var copyRoots = PortalExits.Copies(rig);
         // wearer portal bodies by avatar path
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig))
@@ -54,12 +54,18 @@ public static class PortalSwaps
                         var wear = frames.Select(k => new ObjectReferenceKeyframe { time = k.time, value = Wearer(k.value as Material) ?? k.value }).ToArray();
                         AnimationUtility.SetObjectReferenceCurve(clip, b, wear);
                         keys += wear.Length;
-                        var copy = copyRoot.Find(skin.name);
-                        if (!copy) continue;
-                        var cb = EditorCurveBinding.PPtrCurve(AnimationUtility.CalculateTransformPath(copy, root.transform), typeof(SkinnedMeshRenderer), b.propertyName);
                         var cf = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = CopyOf(k.value as Material) }).ToArray();
-                        AnimationUtility.SetObjectReferenceCurve(clip, cb, cf);
-                        copyCurves++;
+                        foreach (var copyRoot in copyRoots)   // every exit's copy (phase 4a) + clone bodies / clone exits (4b)
+                        {
+                            var copy = copyRoot.Find(skin.name);
+                            if (!copy) continue;
+                            // a clone body is cut like the wearer (root bone = its own FrameA): it takes the wearer's portal materials
+                            var csk = copy.GetComponent<SkinnedMeshRenderer>();
+                            bool wearerLike = csk && csk.rootBone && csk.rootBone.name == "FrameA";
+                            var cb = EditorCurveBinding.PPtrCurve(AnimationUtility.CalculateTransformPath(copy, root.transform), typeof(SkinnedMeshRenderer), b.propertyName);
+                            AnimationUtility.SetObjectReferenceCurve(clip, cb, wearerLike ? wear : cf);
+                            copyCurves++;
+                        }
                     }
                 var path = AssetDatabase.GetAssetPath(clone);
                 objRef.objectReferenceValue = clone;

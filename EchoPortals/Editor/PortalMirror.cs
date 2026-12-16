@@ -17,13 +17,13 @@ public static class PortalMirror
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         if (!rig) return "no rig";
-        var copyRoot = rig.Find("PortalB/Copy");
-        if (!copyRoot) throw new Exception("portal rig has no PortalB/Copy");
+        var copyRoots = PortalExits.Copies(rig);   // exit 1 + extra exits (phase 4a)
+        if (copyRoots.Count == 0) throw new Exception("portal rig has no PortalB/Copy");
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && copyRoot.Find(s.name))
+            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && copyRoots[0].Find(s.name))
             .ToList();
         var byPath = wearer.ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root));
-        string CopyPath(SkinnedMeshRenderer s) => AnimationUtility.CalculateTransformPath(copyRoot.Find(s.name), root);
+        IEnumerable<string> CopyPaths(SkinnedMeshRenderer s) => copyRoots.Select(c => c.Find(s.name)).Where(t => t).Select(t => AnimationUtility.CalculateTransformPath(t, root));
 
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         var clips = PortalBuildClips.Clips(d);
@@ -45,7 +45,8 @@ public static class PortalMirror
                     bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && b.propertyName.IndexOf("Dissolve", StringComparison.Ordinal) < 0;
                     bool onOff = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled";
                     if (!mat && !onOff) continue;
-                    Add(EditorCurveBinding.FloatCurve(CopyPath(s), b.type, b.propertyName), AnimationUtility.GetEditorCurve(clip, b));
+                    var curve = AnimationUtility.GetEditorCurve(clip, b);
+                    foreach (var cp in CopyPaths(s)) Add(EditorCurveBinding.FloatCurve(cp, b.type, b.propertyName), curve);
                 }
                 else if (b.type == typeof(GameObject) && b.propertyName == "m_IsActive")
                 {
@@ -54,7 +55,8 @@ public static class PortalMirror
                     // a parent toggle drives the copy's RENDERER on/off and its own toggle drives the GameObject: two
                     // properties, so a parent toggle and an own toggle in different layers can't overwrite each other
                     foreach (var w in wearer.Where(w => w.transform != t && w.transform.IsChildOf(t)))
-                        Add(EditorCurveBinding.FloatCurve(CopyPath(w), typeof(SkinnedMeshRenderer), "m_Enabled"), AnimationUtility.GetEditorCurve(clip, b));
+                        foreach (var cp in CopyPaths(w))
+                            Add(EditorCurveBinding.FloatCurve(cp, typeof(SkinnedMeshRenderer), "m_Enabled"), AnimationUtility.GetEditorCurve(clip, b));
                 }
             }
             if (adds.Count == 0) continue;

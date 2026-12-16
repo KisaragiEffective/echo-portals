@@ -42,6 +42,33 @@ public static class PortalInstaller
         Debug.Log(Remove(root));
     }
 
+    [MenuItem("Tools/Echo Portals/Add another orange exit")]
+    static void AddExitMenu()
+    {
+        var root = Selected();
+        var rig = root ? root.transform.Find(PortalBuilder.RigName) : null;
+        if (!rig) { EditorUtility.DisplayDialog("Echo Portals", "Select an avatar that has Echo Portals installed.", "OK"); return; }
+        int n = PortalExits.All(rig).Count + 1;
+        if (n > PortalExits.Max) { EditorUtility.DisplayDialog("Echo Portals", $"{PortalExits.Max} orange exits is the most (each one is a full body copy).", "OK"); return; }
+        var work = WorkFolder(root);
+        try { Debug.Log("[Echo Portals] " + PortalExits.Add(root, n, work + "/Clips", work + "/Mats", work + "/Swaps")); EditorUtility.DisplayDialog("Echo Portals", $"Orange exit {n} added. Menu: Portal > Place B{n}.", "OK"); }
+        catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
+        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
+    }
+
+    [MenuItem("Tools/Echo Portals/Add a clone with its own portals")]
+    static void AddCloneMenu()
+    {
+        var root = Selected();
+        var rig = root ? root.transform.Find(PortalBuilder.RigName) : null;
+        if (!rig) { EditorUtility.DisplayDialog("Echo Portals", "Select an avatar that has Echo Portals installed.", "OK"); return; }
+        if (rig.Find("Clone1")) { EditorUtility.DisplayDialog("Echo Portals", $"{PortalClone.Max} clone is the most (each one is two full body copies).", "OK"); return; }
+        var work = WorkFolder(root);
+        try { Debug.Log("[Echo Portals] " + PortalClone.Add(root, 1, work + "/Clips", work + "/Mats", work + "/Swaps")); EditorUtility.DisplayDialog("Echo Portals", "Clone added. Menu: Portal > Clone 1.", "OK"); }
+        catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
+        UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
+    }
+
     [MenuItem("Tools/Echo Portals/Check selected avatar (play mode)")]
     static void CheckMenu()
     {
@@ -90,6 +117,7 @@ public static class PortalInstaller
         log.AppendLine(PortalWindow.Build(root));
         log.AppendLine(PortalCloneView.Build(root, work + "/Clips"));
         log.AppendLine(PortalDirection.Apply(root, work + "/Clips"));
+        log.AppendLine(PortalSize.Apply(root, work + "/Clips"));
         EditorUtility.SetDirty(root);
         UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
         AssetDatabase.SaveAssets();

@@ -18,6 +18,10 @@ public static class PortalBuilder
     public const string RigName = "Portal";
     public const float RingRadius = 0.3f;   // PortalRing mesh radius; the cut stops here
 
+    // a portal's cut frame: directly under the portal, or under its Size wrapper (PortalSize)
+    public static Transform Frame(Transform portal) =>
+        portal.Find("FrameA") ?? portal.Find("FrameB") ?? portal.Find("Size/FrameA") ?? portal.Find("Size/FrameB");
+
     public static string Build(GameObject root, string matFolder)
     {
         var report = new StringBuilder();
@@ -191,9 +195,10 @@ public static class PortalBuilder
         var anim = root.GetComponent<Animator>();
         var hips = anim.GetBoneTransform(HumanBodyBones.Hips);
         var rig = root.transform.Find(RigName) ?? throw new InvalidOperationException("no portal rig: install first");
-        var frameA = rig.Find("PortalA/FrameA"); var frameB = rig.Find("PortalB/FrameB");
-        var flip = rig.Find("PortalB/Flip"); var copyRoot = rig.Find("PortalB/Copy");
-        var hipsCopy = flip.Find(hips.name) ?? throw new InvalidOperationException("copied hips not found under Flip");
+        var frameA = Frame(rig.Find("PortalA"));
+        var exits = PortalExits.All(rig);   // phase 4a: every orange exit gets the new bodies
+        var copyRoot = exits[0].Find("Copy");
+        foreach (var e in exits) if (!e.Find($"Flip/{hips.name}")) throw new InvalidOperationException($"copied hips not found under {e.name}/Flip");
         EnsureFolder(matFolder);
         var copies = new Dictionary<Material, Material>();
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
@@ -210,23 +215,32 @@ public static class PortalBuilder
             add.Add((s, mats));
         }
         // bones: reuse copies that exist (same path under the copied hips), add the rest with their constraints
-        int newBones = 0; var bmap = new Dictionary<Transform, Transform>(); var unanchored = new HashSet<string>();
+        int newBones = 0; var unanchored = new HashSet<string>();
+        foreach (var exit in exits)
+        {
+            var flip = exit.Find("Flip"); var frameB = Frame(exit); var exitCopies = exit.Find("Copy");
+            var hipsCopy = flip.Find(hips.name);
+            var bmap = new Dictionary<Transform, Transform>();
+            foreach (var (s, mats) in add)
+            {
+                var bones = s.bones.Select(b => { if (!b) return flip; var x = CopyBone(b, root.transform, hips, hipsCopy, bmap, ref newBones); if (!x) unanchored.Add(s.name); return x ? x : flip; }).ToArray();
+                var cgo = Child(exitCopies, s.name).gameObject;
+                cgo.SetActive(s.gameObject.activeSelf);
+                var c = cgo.AddComponent<SkinnedMeshRenderer>();
+                EditorUtility.CopySerialized(s, c);
+                c.sharedMesh = s.sharedMesh;
+                c.enabled = s.enabled && (!s.transform.parent || s.transform.parent.gameObject.activeInHierarchy);
+                c.bones = bones;
+                for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
+                Setup(c, mats.Select(m => m ? CopyVariant(m) : Nothing()).ToArray(), frameB, hipsCopy);
+            }
+        }
         foreach (var (s, mats) in add)
         {
-            var bones = s.bones.Select(b => { if (!b) return flip; var x = CopyBone(b, root.transform, hips, hipsCopy, bmap, ref newBones); if (!x) unanchored.Add(s.name); return x ? x : flip; }).ToArray();
-            var cgo = Child(copyRoot, s.name).gameObject;
-            cgo.SetActive(s.gameObject.activeSelf);
-            var c = cgo.AddComponent<SkinnedMeshRenderer>();
-            EditorUtility.CopySerialized(s, c);
-            c.sharedMesh = s.sharedMesh;
-            c.enabled = s.enabled && (!s.transform.parent || s.transform.parent.gameObject.activeInHierarchy);
-            c.bones = bones;
-            for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
-            Setup(c, mats.Select(m => m ? CopyVariant(m) : Nothing()).ToArray(), frameB, hipsCopy);
             Setup(s, mats.Select((m, i) => m ? m : s.sharedMaterials[i]).ToArray(), frameA, hips);
             EditorUtility.SetDirty(s);
         }
-        report.AppendLine($"added {add.Count} bodies: {string.Join(", ", add.Select(a => a.skin.name + (a.skin.gameObject.activeInHierarchy && a.skin.enabled ? "" : " (off)")))}; {newBones} new copied bones" + (unanchored.Count > 0 ? $"; NO ANCHOR for some bones of {string.Join(", ", unanchored)} (they stay at the portal)" : ""));
+        report.AppendLine($"added {add.Count} bodies on {exits.Count} exit(s): {string.Join(", ", add.Select(a => a.skin.name + (a.skin.gameObject.activeInHierarchy && a.skin.enabled ? "" : " (off)")))}; {newBones} new copied bones" + (unanchored.Count > 0 ? $"; NO ANCHOR for some bones of {string.Join(", ", unanchored)} (they stay at the portal)" : ""));
         report.AppendLine(PortalGuides.LinkFace(root));
         report.AppendLine(PortalSwaps.Apply(root, matFolder, swapFolder));
         AssetDatabase.SaveAssets();

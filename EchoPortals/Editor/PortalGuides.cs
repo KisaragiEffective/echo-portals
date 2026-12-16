@@ -101,14 +101,16 @@ public static class PortalGuides
     // VRCFury BlendShape Link from each wearer skin to its copy (face tracking, visemes, eyelids, toggles)
     public static string LinkFace(GameObject root)
     {
-        var copyRoot = root.transform.Find($"{PortalBuilder.RigName}/PortalB/Copy");
-        if (!copyRoot) return "no Copy";
+        var rig = root.transform.Find(PortalBuilder.RigName);
+        var roots = rig ? PortalExits.Copies(rig) : new List<Transform>();
+        if (roots.Count == 0) return "no Copy";
         var vfType = System.Type.GetType("VF.Model.VRCFury, VRCFury");
         var linkType = System.Type.GetType("VF.Model.Feature.BlendShapeLink, VRCFury");
         var skinType = System.Type.GetType("VF.Model.Feature.BlendShapeLink+LinkSkin, VRCFury");
         if (vfType == null || linkType == null || skinType == null) return "VRCFury types not found";
         var contentField = vfType.GetField("content", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
         var done = new List<string>();
+        foreach (var copyRoot in roots)
         foreach (var copy in copyRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (!copy.sharedMesh || copy.sharedMesh.blendShapeCount == 0) continue;
@@ -128,6 +130,7 @@ public static class PortalGuides
             EditorUtility.SetDirty(comp);
             done.Add(copy.name);
         }
-        return "blendshape links: " + string.Join(", ", done);
+        int kept = done.Count(x => x.EndsWith(" (kept)"));
+        return $"blendshape links on {roots.Count} copies: {done.Count - kept} new, {kept} kept";
     }
 }

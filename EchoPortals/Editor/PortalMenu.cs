@@ -14,7 +14,7 @@ public static class PortalMenu
     {
         var rig = root.transform.Find(PortalBuilder.RigName) ?? throw new InvalidOperationException("build the portal rig first");
         var pA = rig.Find("PortalA"); var pB = rig.Find("PortalB");
-        var frameA = pA.Find("FrameA"); var frameB = pB.Find("FrameB");
+        var frameA = PortalBuilder.Frame(pA); var frameB = PortalBuilder.Frame(pB);
         var flip = pB.Find("Flip"); var copy = pB.Find("Copy");
         var rings = new[] { pA.Find("Ring"), pB.Find("Ring") };
         var template = Template(root);
@@ -65,15 +65,15 @@ public static class PortalMenu
         catch (System.Reflection.TargetInvocationException e) when (e.InnerException != null) { throw e.InnerException; }
     }
 
-    public static void AddToggle(GameObject host, string name, AnimationClip clip, bool defaultOn = false, bool saved = false, bool localOnly = false, bool slider = false)
+    public static void AddToggle(GameObject host, string name, AnimationClip clip, bool defaultOn = false, bool saved = false, bool localOnly = false, bool slider = false, float defaultSlider = 0f)
     {
         var root = host.GetComponentInParent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>(true).gameObject;
-        Toggle(Template(root), host, name, clip, defaultOn, saved, localOnly, slider);
+        Toggle(Template(root), host, name, clip, defaultOn, saved, localOnly, slider, defaultSlider);
     }
 
     static object State(MonoBehaviour c) { var content = c.GetType().GetField("content")?.GetValue(c); return content?.GetType().GetField("state")?.GetValue(content); }
 
-    static void Toggle(MonoBehaviour template, GameObject host, string name, AnimationClip clip, bool defaultOn = false, bool saved = false, bool localOnly = false, bool slider = false)
+    static void Toggle(MonoBehaviour template, GameObject host, string name, AnimationClip clip, bool defaultOn = false, bool saved = false, bool localOnly = false, bool slider = false, float defaultSlider = 0f)
     {
         if (template)
         {
@@ -85,7 +85,7 @@ public static class PortalMenu
         var content = c.GetType().GetField("content").GetValue(c);
         void F(string f, object v) => content.GetType().GetField(f).SetValue(content, v);
         F("name", name); F("slider", slider); F("saved", saved); F("defaultOn", defaultOn); F("useGlobalParam", false); F("globalParam", "");
-        F("enableIcon", false); F("defaultSliderValue", 0f); F("includeInRest", false); F("exclusiveOffState", false); F("enableExclusiveTag", false);
+        F("enableIcon", false); F("defaultSliderValue", defaultSlider); F("includeInRest", false); F("exclusiveOffState", false); F("enableExclusiveTag", false);
         void Opt(string f, object v) => content.GetType().GetField(f)?.SetValue(content, v);   // fields a cloned user toggle may carry
         Opt("securityEnabled", false); Opt("enableDriveGlobalParam", false); Opt("hasExitTime", false);
         F("separateLocal", false); F("hasTransition", false); F("holdButton", false); F("invertRestLogic", false); F("resetPhysbones", new System.Collections.Generic.List<GameObject>());

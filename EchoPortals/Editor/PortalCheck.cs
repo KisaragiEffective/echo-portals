@@ -170,6 +170,22 @@ public static class PortalCheck
             if (Layers(cp + "|m_Enabled") > 1 && Layers(cp + "|m_Enabled") > Layers(wp + "|m_Enabled")) fights.Add($"{w.name} (renderer: {Layers(cp + "|m_Enabled")} layers)");
         }
         sb.AppendLine(fights.Count == 0 ? "OK: no copy on/off is fought over by more layers than the wearer's" : $"LAYER FIGHTS on the copy ({fights.Count}, last layer wins): {string.Join(", ", fights)}");
+
+        // phase 4a: every extra orange exit carries the same copy bodies and the same mirrored / swap curves as exit 1
+        var exitCopies = PortalExits.Copies(rig);
+        if (exitCopies.Count > 1)
+        {
+            (int skins, int curves) Count(Transform c)
+            {
+                var pre = AnimationUtility.CalculateTransformPath(c, root) + "/";
+                int n = clips.Sum(cl => AnimationUtility.GetCurveBindings(cl).Concat(AnimationUtility.GetObjectReferenceCurveBindings(cl)).Count(b => b.path.StartsWith(pre, StringComparison.Ordinal)));
+                return (c.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length, n);
+            }
+            var first = Count(exitCopies[0]);
+            var odd = exitCopies.Skip(1).Select(c => (c.parent.name, Count(c))).Where(x => x.Item2 != first).ToList();
+            sb.AppendLine(odd.Count == 0 ? $"OK: {exitCopies.Count} copies (orange exits + clone bodies / clone exits), each {first.skins} copy skins and {first.curves} copy curves"
+                                         : $"COPIES DIFFER from exit 1 ({first.skins} skins / {first.curves} curves): {string.Join(", ", odd.Select(x => $"{x.name} {x.Item2.skins}/{x.Item2.curves}"))}");
+        }
         return sb.ToString();
     }
 }

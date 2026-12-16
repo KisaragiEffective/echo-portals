@@ -17,7 +17,10 @@ public static class PortalShaderPatch
 {
     public const string Marker = "// EchoPortals ring";
     const string MatFolder = "Assets/_PortalPatched";
-    const int Version = 2;   // bump when the inserted code changes (2: dither guard)
+    const int Version = 3;   // bump when the inserted code changes (2: dither guard, 3: animatable ring size)
+    // Size slider: the baked radius is multiplied by lerp(PortalSize.Min, PortalSize.Max, _PortalRingSize); the property is
+    // added to the patched shader (default 0 = smallest; the menu slider's default puts it at 1x)
+    public const string SizeProp = "_PortalRingSize";
 
     // Poiyomi Pro / Toon 10 and 11: gradient along start->end; our line ramps it to "not cut" outside the ring radius
     static readonly Regex Gradient = new Regex(@"(?m)^([ \t]*)float gradient = projection / \(lineLength \+ EPSILON\);[ \t]*\r?$");
@@ -38,7 +41,8 @@ public static class PortalShaderPatch
     // patched source text, or throws if this Poiyomi version isn't recognised
     public static string PatchSource(string src, Material m, out int sites)
     {
-        float r = -m.GetFloat("_SphericalDissolveRadius");
+        float r0 = -m.GetFloat("_SphericalDissolveRadius");
+        string R = $"({F(r0)} * lerp({F(PortalSize.Min)}, {F(PortalSize.Max)}, {SizeProp}))";
         bool inv = m.HasProperty("_SphericalDissolveInvert") && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
         float a = m.HasProperty("_DissolveAlpha") ? m.GetFloat("_DissolveAlpha") : 0.5f;
         int n = 0;
@@ -49,7 +53,7 @@ public static class PortalShaderPatch
             {
                 n++;
                 var ind = mm.Groups[1].Value;
-                var ringG = $"float ringG = {F(a)} + ({F(r)} - length(cross(pos - start, direction))) / (lineLength + EPSILON);";
+                var ringG = $"float ringG = {F(a)} + ({R} - length(cross(pos - start, direction))) / (lineLength + EPSILON);";
                 var apply = inv ? "gradient = min(gradient, ringG);" : $"gradient = max(gradient, {F(2 * a)} - ringG);";
                 return mm.Value.TrimEnd('\r') + "\n" + ind + "{ " + ringG + " " + apply + " } " + Marker;
             });
@@ -63,11 +67,16 @@ public static class PortalShaderPatch
                 n++;
                 var ind = mm.Groups[1].Value;
                 var d2 = inv ? "min(distanceTo, ringD)" : "max(distanceTo, -ringD)";
-                return mm.Value.TrimEnd('\r') + "\n" + ind + $"{{ float ringD = {F(r)} - length(cross(pos - float3({F(s.x)}, {F(s.y)}, {F(s.z)}), direction)); float d2 = {d2}; " +
+                return mm.Value.TrimEnd('\r') + "\n" + ind + $"{{ float ringD = {R} - length(cross(pos - float3({F(s.x)}, {F(s.y)}, {F(s.z)}), direction)); float d2 = {d2}; " +
                        $"edgeAlpha = smoothstep({F(e)} + .00001, 0, d2); dissolveAlpha = step(d2, 0); edgeAlpha *= 1 - dissolveAlpha; }} " + Marker;
             });
         }
         else throw new Exception("Echo Portals doesn't recognise this Poiyomi version's dissolve code");
+        // the size property: declared in Properties and as a uniform in every program block
+        int props = 0;
+        outText = Regex.Replace(outText, @"(?m)^([ \t]*Properties[ \t]*(\r?\n[ \t]*)?\{[ \t]*\r?)$", mm => props++ == 0 ? mm.Value.TrimEnd('\r') + "\n\t\t[HideInInspector] " + SizeProp + " (\"Echo Portals ring size\", Float) = 0" : mm.Value);
+        if (props == 0) throw new Exception("Echo Portals: no Properties block found");
+        outText = Regex.Replace(outText, @"(?m)^([ \t]*)(CGPROGRAM|HLSLPROGRAM)[ \t]*\r?$", mm => mm.Value.TrimEnd('\r') + "\n" + mm.Groups[1].Value + "float " + SizeProp + ";");
         int dithers = 0;
         outText = Dither.Replace(outText, mm => { dithers++; return mm.Groups[1].Value + "if (poiFragData.alpha > 0.001) " + mm.Groups[2].Value + " " + DitherMarker; });
         int ditherCalls = Regex.Matches(src, @"dither = calcDither\(").Count;

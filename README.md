@@ -26,8 +26,17 @@ see it too. Expect rough edges, and back up your project before you install.
   eyes of the copy that comes out of the orange one. It's a flat picture in front of your eyes (no 3D depth in VR).
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
-- **Menu:** Portal On, Place A, Place B, Reach, Swap direction, Upright (keep the rings standing straight), Window,
-  Arrows (show or hide the in/out arrows), Clone view.
+- **Size** slider: rings from 15 cm to 1.2 m across the radius (default 30 cm). The cut grows and shrinks with them.
+- **SPS through the portal** (if your avatar has VRCFury SPS sockets or plugs): a socket or plug whose tip goes into the
+  blue ring moves over to the copy as a whole, so other people's toys (and your own, through the portal) work with
+  it there. The copy counts as a separate SPS player, like a second avatar.
+- **More orange exits** (*Tools > Echo Portals > Add another orange exit*, up to 4): whatever goes into blue comes out
+  of every orange ring. Each extra exit has its own *Exit* toggle (off by default) and *Place* toggle.
+- **A clone with its own portals** (*Tools > Echo Portals > Add a clone with its own portals*): a copy of you that
+  stands where you put it and does what you do, with its own blue and orange ring.
+- **Menu:** Portal On, Place A, Place B, Reach, Size, Swap direction, Upright (keep the rings standing straight), Window,
+  Arrows (show or hide the in/out arrows), Clone view; Exit 2..4 and Place B2..B4 if added; Clone 1 (Clone on, Place
+  clone, Place its blue, Place its orange) if added.
 
 ## Requirements
 
@@ -99,6 +108,11 @@ It's heavy. A second copy of your body is what comes out of the orange ring, so 
 polygons, skinned meshes and material slots (VRChat rank: Very Poor). The see-through window draws the scene two more
 times while it's on. Clone view draws it once more while your head is through.
 
+Every extra orange exit is one more full body copy, and the clone is two. Each copy needs one constraint per bone
+that can move (about 330 on the test avatar). VRChat allows 2,000 constraints per avatar, so the installer stops at 4
+exits and 1 clone. The test avatar with 3 exits and the clone uses 1,821. Extra exits and the clone cost nothing at
+runtime while they're switched off.
+
 ## Known limits
 
 - One way at a time: in through blue, out through orange (*Swap direction* turns them around).
@@ -107,10 +121,13 @@ times while it's on. Clone view draws it once more while your head is through.
 - People who block your shaders see a fallback that can't cut: the copy is hidden for them, and the part of you
   inside the blue ring stays visible.
 - The window is one flat picture per ring (no 3D depth in VR) and can show things that sit just behind the far ring.
-- SPS toys are left out of the portal.
+- SPS pieces aren't cut in half at the ring: the whole socket or plug moves over once its tip is through. SPS only
+  goes through the first orange ring (the contact limit doesn't allow more).
 - A mesh whose name is used twice on the avatar is left out and named in the report.
 - Installing again without deleting the Generated folder leaves numbered material copies behind. They work, but
   they're clutter.
+- Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
+  cut can't know how a part got there. Don't aim the blue ring at yourself from across the room.
 
 ## Coming next
 
