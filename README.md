@@ -1,6 +1,6 @@
 # Echo Portals
 
-**Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source.
+**Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Will be free and open source (MIT).
 
 **Status: early prototype. The code isn't published yet.** It works in game on the test avatar, and people in the instance
 see it too. This repo is here first so you can **star or watch it** and hear when the first release is out.
@@ -33,8 +33,8 @@ see it too. This repo is here first so you can **star or watch it** and hear whe
 
 ## About Poiyomi
 
-This repo will never contain any Poiyomi files. The portal needs one extra line in Poiyomi's dissolve code; the tool will
-add it to your own shader on your PC when you upload, so your Poiyomi install stays untouched. Echo Portals is not
+This repo will never contain any Poiyomi files. The portal needs one extra line in Poiyomi's dissolve code; when you
+upload, the tool will add it to a copy of your own Poiyomi shader on your PC. Your Poiyomi install itself never changes. Echo Portals is not
 affiliated with Poiyomi.
 
 ## Cost
@@ -55,7 +55,7 @@ times while it's on.
 - Going both ways.
 - Throwing portals instead of placing them.
 - Lighter on performance.
-- An install tool for any avatar, and a test on the free Poiyomi Toon.
+- An install tool for any avatar, and a test on the free Poiyomi Toon 10.
 
 ## License
 
