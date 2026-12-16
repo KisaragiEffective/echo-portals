@@ -15,6 +15,9 @@ using VRC.SDK3.Dynamics.Constraint.Components;
 public static class PortalExits
 {
     public const int Max = 4;   // every exit is a full body copy: skins, slots, one constraint per copied bone
+    // shared budget with the clone (2 copies): ~330 constraints per copy on a full-body avatar, VRChat allows 2,000
+    public const int MaxCopies = 5;
+    public static int BodyCopies(Transform rig) => All(rig).Count + 2 * rig.Cast<Transform>().Count(t => Regex.IsMatch(t.name, @"^Clone\d+$"));
 
     // PortalB first, then PortalB2, PortalB3, ...
     public static List<Transform> All(Transform rig) => rig.Cast<Transform>()
@@ -39,7 +42,8 @@ public static class PortalExits
         var hips = root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Hips);
         string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root.transform);
         AnimationClip Load(string name) => AssetDatabase.LoadAssetAtPath<AnimationClip>($"{clipFolder}/{name}.anim") ?? throw new InvalidOperationException($"clip {clipFolder}/{name}.anim not found");
-        var portalOn = Load("PortalOn"); var reach = Load("Reach"); var upright = Load("Upright"); var arrows = Load("Arrows");
+        var portalOn = Load("PortalOn"); var reach = Load("Reach"); var upright = Load("Upright");
+        var arrows = AssetDatabase.LoadAssetAtPath<AnimationClip>($"{clipFolder}/Arrows.anim");   // older installs have no Arrows toggle
         void Set(AnimationClip c, string path, Type type, string prop, float v) =>
             AnimationUtility.SetEditorCurve(c, EditorCurveBinding.FloatCurve(path, type, prop), AnimationCurve.Constant(0, 1f / 60f, v));
         float Get(AnimationClip c, string path, Type type, string prop) => AnimationUtility.GetEditorCurve(c, EditorCurveBinding.FloatCurve(path, type, prop)).Evaluate(0);
@@ -83,14 +87,14 @@ public static class PortalExits
             foreach (var b in AnimationUtility.GetCurveBindings(upright).Where(b => b.path == P(sB)).ToArray())
                 Set(upright, P(spot), b.type, b.propertyName, Get(upright, b.path, b.type, b.propertyName));
             var arrow = e.Find("Ring/Arrow");
-            if (arrow) { Set(arrows, P(arrow), typeof(GameObject), "m_IsActive", 1); arrow.gameObject.SetActive(false); }
+            if (arrow && arrows) { Set(arrows, P(arrow), typeof(GameObject), "m_IsActive", 1); arrow.gameObject.SetActive(false); }
 
             var place = PortalMenu.Clip(clipFolder, "PlaceB" + i, c => Set(c, P(spot), typeof(VRCParentConstraint), "FreezeToWorld", 0));
             PortalMenu.AddToggle(spot.gameObject, $"{menu}/Place B{i} (left hand)", place);
             int bones = flip.GetComponentsInChildren<Transform>(true).Length - 1;
             log.Add($"{name}: {e.Find("Copy").GetComponentsInChildren<SkinnedMeshRenderer>(true).Length} copy skins, {bones} copied bones, toggle '{menu}/Place B{i} (left hand)'");
         }
-        foreach (var c in new[] { portalOn, reach, upright, arrows }) EditorUtility.SetDirty(c);
+        foreach (var c in new[] { portalOn, reach, upright, arrows }) if (c) EditorUtility.SetDirty(c);
         log.Add(Toggles(root, clipFolder, menu));
         log.Add(PortalSize.Cover(root, clipFolder));
         log.Add(PortalGuides.LinkFace(root));

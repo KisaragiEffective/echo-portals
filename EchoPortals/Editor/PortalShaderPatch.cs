@@ -189,6 +189,11 @@ public static class PortalShaderPatch
                 }
             if (uncut.Count > 0) throw new Exception("menu swaps uncut materials onto portal bodies (reinstall Echo Portals so the swaps are converted): " + string.Join("; ", uncut.Take(6)));
             PortalBuildClips.Rewire(d, map);
+            // ring size: with the Size slider the animator drives the property from 0 (smallest); an install from before the
+            // slider has no curve for it, so its patched materials must sit at the 1x value or the cut would be half the ring
+            bool sized = PortalBuildClips.Clips(d).Any(c => AnimationUtility.GetCurveBindings(c).Any(b => b.propertyName == "material." + SizeProp));
+            foreach (var c in buildCopies.Values.Where(c => c && c.HasProperty(SizeProp)).Distinct())
+            { c.SetFloat(SizeProp, sized ? 0f : PortalSize.DefaultSlider); EditorUtility.SetDirty(c); }
         }
         AssetDatabase.SaveAssets();
         return $"[Portal] shader patch: {slots} renderer slots + {keys} swap keys on {patchedShaders.Count} patched shaders";

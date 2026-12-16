@@ -20,6 +20,15 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             fixedCount++;
         }
         Debug.Log($"[Portal] bounds set on {fixedCount} portal renderers");
+        // last Echo Portals step: VRChat's hard caps, counted after the bone trim (every exit / clone adds a body copy)
+        int cons = avatar.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length;
+        int contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;
+        if (cons > 2000 || contacts > 256)
+        {
+            Debug.LogError($"[Portal] build stopped: {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +
+                           "Remove an orange exit or the clone and install again.");
+            return false;
+        }
         return true;
     }
 }

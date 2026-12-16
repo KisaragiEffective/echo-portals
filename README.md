@@ -109,9 +109,10 @@ polygons, skinned meshes and material slots (VRChat rank: Very Poor). The see-th
 times while it's on. Clone view draws it once more while your head is through.
 
 Every extra orange exit is one more full body copy, and the clone is two. Each copy needs one constraint per bone
-that can move (about 330 on the test avatar). VRChat allows 2,000 constraints per avatar, so the installer stops at 4
-exits and 1 clone. The test avatar with 3 exits and the clone uses 1,821. Extra exits and the clone cost nothing at
-runtime while they're switched off.
+that can move (about 330 on the test avatar). VRChat allows 2,000 constraints per avatar, so the installer allows
+5 body copies in all (the first orange ring and each extra exit are one, the clone is two), for example 3 orange
+rings and the clone: 1,821 on the test avatar. If a build would still go over VRChat's constraint or contact limit,
+it stops with a `[Portal]` error. Extra exits and the clone cost nothing at runtime while they're switched off.
 
 ## Known limits
 

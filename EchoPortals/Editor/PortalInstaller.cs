@@ -50,6 +50,7 @@ public static class PortalInstaller
         if (!rig) { EditorUtility.DisplayDialog("Echo Portals", "Select an avatar that has Echo Portals installed.", "OK"); return; }
         int n = PortalExits.All(rig).Count + 1;
         if (n > PortalExits.Max) { EditorUtility.DisplayDialog("Echo Portals", $"{PortalExits.Max} orange exits is the most (each one is a full body copy).", "OK"); return; }
+        if (PortalExits.BodyCopies(rig) + 1 > PortalExits.MaxCopies) { EditorUtility.DisplayDialog("Echo Portals", $"No room: {PortalExits.MaxCopies} body copies in all is the most (each orange exit is one, the clone is two), or VRChat's 2,000-constraint limit is passed.", "OK"); return; }
         var work = WorkFolder(root);
         try { Debug.Log("[Echo Portals] " + PortalExits.Add(root, n, work + "/Clips", work + "/Mats", work + "/Swaps")); EditorUtility.DisplayDialog("Echo Portals", $"Orange exit {n} added. Menu: Portal > Place B{n}.", "OK"); }
         catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
@@ -63,6 +64,7 @@ public static class PortalInstaller
         var rig = root ? root.transform.Find(PortalBuilder.RigName) : null;
         if (!rig) { EditorUtility.DisplayDialog("Echo Portals", "Select an avatar that has Echo Portals installed.", "OK"); return; }
         if (rig.Find("Clone1")) { EditorUtility.DisplayDialog("Echo Portals", $"{PortalClone.Max} clone is the most (each one is two full body copies).", "OK"); return; }
+        if (PortalExits.BodyCopies(rig) + 2 > PortalExits.MaxCopies) { EditorUtility.DisplayDialog("Echo Portals", $"No room: {PortalExits.MaxCopies} body copies in all is the most (each orange exit is one, the clone is two). Remove an orange exit first.", "OK"); return; }
         var work = WorkFolder(root);
         try { Debug.Log("[Echo Portals] " + PortalClone.Add(root, 1, work + "/Clips", work + "/Mats", work + "/Swaps")); EditorUtility.DisplayDialog("Echo Portals", "Clone added. Menu: Portal > Clone 1.", "OK"); }
         catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }

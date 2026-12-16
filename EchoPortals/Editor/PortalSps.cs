@@ -288,7 +288,7 @@ public static class PortalSps
             + $"{identity}; {tags}; avatar now {contacts} contacts, {cons} constraints"
             + (skipped.Count > 0 ? "; skipped: " + string.Join(", ", skipped) : "") + "\n" + report;
         if (contacts > 256) throw new Exception(line + " -> over VRChat's 256-contact cap");
-        if (cons > 2000) throw new Exception(line + " -> over VRChat's 2,000-constraint cap");
+        // constraints are checked at the end of the build (PortalBuildBounds), after PortalBoneTrim removed the static ones
         return line;
     }
 

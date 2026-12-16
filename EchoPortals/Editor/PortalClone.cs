@@ -44,7 +44,7 @@ public static class PortalClone
         T Dup<T>(Transform src, string n) where T : class { var t = UnityEngine.Object.Instantiate(src.gameObject, rig).transform; t.name = n; return t as T; }
         void Follow(Transform t, Transform src, bool local)
         {
-            var c = t.GetComponent<VRCParentConstraint>() ?? t.gameObject.AddComponent<VRCParentConstraint>();
+            if (!t.TryGetComponent<VRCParentConstraint>(out var c)) c = t.gameObject.AddComponent<VRCParentConstraint>();   // never ?? on Unity objects
             c.Sources.Clear(); c.Sources.Add(new VRCConstraintSource(src, 1f, Vector3.zero, Vector3.zero));
             c.SolveInLocalSpace = local; c.GlobalWeight = 1; c.Locked = true; c.IsActive = true; c.FreezeToWorld = false; c.RebakeOffsetsWhenUnfrozen = false;
             EditorUtility.SetDirty(c);

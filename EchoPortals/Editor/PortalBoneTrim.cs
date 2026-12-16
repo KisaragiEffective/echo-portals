@@ -28,7 +28,14 @@ public static class PortalBoneTrim
         if (anim && anim.isHuman)
             foreach (HumanBodyBones b in Enum.GetValues(typeof(HumanBodyBones)))
                 if (b != HumanBodyBones.LastBone && anim.GetBoneTransform(b) is Transform t) moving.Add(t);
-        if (d.enableEyeLook) { moving.Add(d.customEyeLookSettings.leftEye); moving.Add(d.customEyeLookSettings.rightEye); }
+        if (d.enableEyeLook)
+        {
+            var e = d.customEyeLookSettings;
+            moving.Add(e.leftEye); moving.Add(e.rightEye);
+            if (e.eyelidType == VRCAvatarDescriptor.EyelidType.Bones)   // VRChat moves eyelid bones for blinking
+                foreach (var t in new[] { e.upperLeftEyelid, e.upperRightEyelid, e.lowerLeftEyelid, e.lowerRightEyelid }) moving.Add(t);
+        }
+        if (d.lipSync == VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.JawFlapBone) moving.Add(d.lipSyncJawBone);   // jaw-flap lip sync
 
         int pbs = 0;
         foreach (var pb in avatar.GetComponentsInChildren<VRCPhysBoneBase>(true))
