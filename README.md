@@ -1,5 +1,7 @@
 # Echo Portals
 
+> **AI-assisted:** built with help from AI coding tools.
+
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
 **Status: early prototype, first code release.** It works in game on the test avatars, and people in the instance
