@@ -26,7 +26,7 @@ and people in the instance see it too. Expect rough edges, and back up your proj
   eyes of the copy that comes out of the orange one. It's a flat picture in front of your eyes (no 3D depth in VR).
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
-- **Size** slider: rings from 15 cm to 1.2 m across the radius (default 30 cm). The cut grows and shrinks with them.
+- **Size** slider: ring radius from 15 cm to 1.2 m (default 30 cm). The cut grows and shrinks with them.
 - **SPS through the portal** (if your avatar has VRCFury SPS sockets or plugs): a socket or plug whose tip goes into the
   blue ring moves over to the copy as a whole, so other people's toys (and your own, through the portal) work with
   it there. The copy counts as a separate SPS player, like a second avatar.
@@ -62,7 +62,8 @@ and people in the instance see it too. Expect rough edges, and back up your proj
 1. Back up your project (or commit it, if it's in git).
 2. Copy the `EchoPortals` folder from this repo into your project's `Assets` folder, so you have
    `Assets/EchoPortals/Editor` and `Assets/EchoPortals/Shaders`. To update later, replace only those two folders:
-   `Assets/EchoPortals/Generated` holds your install and must stay.
+   `Assets/EchoPortals/Generated` holds your install and must stay. An install from 0.1 keeps working after the
+   update; to get the Size slider, Arrows and Clone view on it, remove it and install again.
 3. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
 4. Choose **Tools > Echo Portals > Install on selected avatar**.
 5. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
@@ -85,12 +86,15 @@ it saves `install-record.json` there, so it can be removed again.
 ## Upload
 
 Upload as usual from the VRChat SDK panel. If something would come out broken, the build stops with an error that
-starts with `[Portal]` and nothing is uploaded. That happens when:
+starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens when:
 
 - your Poiyomi version's dissolve code isn't recognised;
 - a menu swaps an uncut Poiyomi material onto a portal part (install again to convert it);
 - one of your own animations couldn't be pointed at the build copy;
-- a material couldn't be locked, or the patched shader doesn't compile.
+- a material couldn't be locked, or the patched shader doesn't compile;
+- the avatar would go over VRChat's constraint or contact limit (the Planner shows what to drop);
+- full portaling is added but a portal material is missing its hide switch (install again);
+- one of the portal build steps (mirror, shader patch, SPS, full portaling) fails; the build log says why.
 
 Your own clips, controllers and materials are never edited at build time. The build works on copies in
 `Assets/_PortalPatched`, a cache you can delete while Unity is closed. The patched shaders are saved next to
@@ -103,7 +107,8 @@ in your project folder (next to `Assets`, not inside it). It lists your Unity, V
 Poiyomi versions, what Echo Portals has on the avatar, which shader each portal body uses (and which ones it can't
 cut), every Echo Portals step, and every error during the build with its full stack trace, including errors from
 other tools. **Tools > Echo Portals > Open the last build log** shows the file. When you ask for help, attach that
-file: it has your project's object and file names, nothing from your accounts.
+file: it has your project's object and file names and the folder your project is in (which can include your Windows
+user name), nothing from your accounts.
 
 ## Remove
 
@@ -129,11 +134,14 @@ that can move (about 330 on the test avatar). VRChat allows 2,000 constraints pe
 5 body copies in all (the first orange ring and each extra exit are one, the clone is two, full portaling is one),
 for example 3 orange rings and the clone: 1,821 on the test avatar. The Planner shows these numbers for your own
 avatar before you add anything. If a build would still go over VRChat's constraint or contact limit, it stops with
-a `[Portal]` error. Extra exits, the clone and full portaling cost nothing at runtime while they're switched off.
+a `[Portal]` error. Extra exits, the clone and full portaling cost little at runtime while they're switched off,
+but they still count toward the performance rank.
 
 ## Known limits
 
-- One way at a time: in through blue, out through orange (*Swap direction* turns them around).
+- One way at a time: in through blue, out through orange (*Swap direction* turns them around). With full portaling
+  added, the orange ring also takes you back out of the blue one, but only one ring works at a time.
+- Extra orange exits don't follow *Swap direction*.
 - People who join after you placed the rings see them in the wrong spot until you place them again. VRChat has no way
   to tell a late joiner where something was placed.
 - People who block your shaders see a fallback that can't cut: the copy is hidden for them, and the part of you
