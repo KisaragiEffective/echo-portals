@@ -55,7 +55,8 @@ public static class PortalGuard
         else
         {
             if (!ApplyOnUpload(comp)) return null;
-            how = $"its component on '{AnimationUtility.CalculateTransformPath(comp.transform, avatar.transform)}' has \"Apply on Upload\" on. " +
+            var where = comp.transform == avatar.transform ? "the avatar's root object" : $"'{AnimationUtility.CalculateTransformPath(comp.transform, avatar.transform)}'";
+            how = $"its component on {where} has \"Apply on Upload\" on. " +
                 "Untick \"Apply on Upload\" on that component (or remove the component) for this avatar";
         }
         if (Application.isPlaying)
