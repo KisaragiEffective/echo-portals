@@ -4,6 +4,8 @@ using UnityEditor;
 public static class PortalPaths
 {
     public const string Shared = "Assets/EchoPortals/Generated/_Shared";
+    // build-only copies (patched materials, clip clones, converted swap materials); safe to delete while Unity is closed
+    public const string BuildCache = "Assets/_PortalPatched";
 
     public static void Ensure(string folder)
     {

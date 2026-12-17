@@ -23,7 +23,7 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // couldn't cut stay as they were (uncut on you, blank on the copy), as before.
 public static class PortalSwapBuild
 {
-    const string Folder = "Assets/_PortalPatched/Swaps";
+    const string Folder = PortalPaths.BuildCache + "/Swaps";
     const string LockedGuids = "AllLockedGUIDS";   // Thry: the materials sharing a locked shader
     static readonly Regex SlotRx = new Regex(@"^m_Materials\.Array\.data\[(\d+)\]$");
 
@@ -234,9 +234,7 @@ public static class PortalSwapBuild
     // sources with one name in one build get their own files.
     static Material Fresh(Material src, string fileName, string folder = Folder)
     {
-        if (!AssetDatabase.IsValidFolder("Assets/_PortalPatched")) AssetDatabase.CreateFolder("Assets", "_PortalPatched");
-        if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets/_PortalPatched", "Swaps");
-        if (!AssetDatabase.IsValidFolder(Folder + "/Copy")) AssetDatabase.CreateFolder(Folder, "Copy");
+        PortalPaths.Ensure(Folder + "/Copy");
         var path = $"{folder}/{fileName}.mat";
         for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
         pathOwner[path] = src;
