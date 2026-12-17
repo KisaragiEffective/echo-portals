@@ -1,0 +1,20 @@
+{
+  "name": "com.nexrush.echo-portals",
+  "displayName": "Echo Portals",
+  "version": "0.2.2",
+  "unity": "2022.3",
+  "description": "Two portals for your VRChat avatar that you place with your own hands.",
+  "author": {
+    "name": "NexRush",
+    "url": "https://github.com/NexRushVr"
+  },
+  "license": "MIT",
+  "licenseUrl": "https://github.com/NexRushVr/echo-portals/blob/main/LICENSE",
+  "licensesUrl": "https://github.com/NexRushVr/echo-portals/blob/main/LICENSE",
+  "documentationUrl": "https://github.com/NexRushVr/echo-portals#readme",
+  "changelogUrl": "https://github.com/NexRushVr/echo-portals/releases",
+  "vpmDependencies": {
+    "com.vrchat.avatars": ">=3.10.5",
+    "com.vrcfury.vrcfury": ">=1.1437.0"
+  }
+}

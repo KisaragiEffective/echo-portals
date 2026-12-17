@@ -1,0 +1,22 @@
+name: Release VPM package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag
+        required: true
+        type: string
+
+jobs:
+  release:
+    uses: NexRushVr/vpm/.github/workflows/package-release.yml@main
+    permissions:
+      contents: write
+    with:
+      tag: ${{ inputs.tag || github.event.release.tag_name }}
+      package-dir: EchoPortals
+    secrets:
+      VPM_DISPATCH_TOKEN: ${{ secrets.VPM_DISPATCH_TOKEN }}

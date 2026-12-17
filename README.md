@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.1-beta.2, a pre-release of 0.2.1** (fixes on top of v0.2.0, the SPS release). Still an early prototype. It works in game on the test avatars, SPS included,
+**Status: v0.2.2-beta.1** adds installation through ALCOM and VCC. Still an early prototype. It works in game on the test avatars, SPS included,
 and people in the instance see it too. Expect rough edges, and back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](docs/rings.png)
@@ -63,16 +63,36 @@ and people in the instance see it too. Expect rough edges, and back up your proj
   setting). Other avatar optimizers haven't been tested.
 - **PC only.** VRChat doesn't allow Poiyomi or avatar cameras on Android / Quest.
 
-## Install
+## Install with ALCOM / VCC
+
+Back up your project first. Use only one installation method per project.
+
+**Switching from a copied folder?** Before installing the package, delete only `Assets/EchoPortals/Editor` and
+`Assets/EchoPortals/Shaders` in Unity. **Keep `Assets/EchoPortals/Generated`** because it holds your avatar installs.
+If you already installed both copies, delete those same two folders, then remove and reinstall Echo Portals in
+ALCOM or VRChat Creator Companion (VCC).
+
+1. Add the [VRCFury listing](https://vcc.vrcfury.com) first.
+2. Add the NexRush listing at <https://nexrushvr.github.io/vpm/index.json>.
+3. For betas, enable **Show pre-release packages**.
+4. Install **Echo Portals** in your project's package manager in ALCOM or VCC. Update it there too.
+5. Install [Poiyomi](https://www.poiyomi.com) separately if you don't already have it.
+
+## Install by copying the folder
 
 1. Back up your project (or commit it, if it's in git).
 2. Copy the `EchoPortals` folder from this repo into your project's `Assets` folder, so you have
-   `Assets/EchoPortals/Editor` and `Assets/EchoPortals/Shaders`. To update later, replace only those two folders:
-   `Assets/EchoPortals/Generated` holds your install and must stay. An install from 0.1 keeps working after the
-   update; to get the Size slider, Arrows and Clone view on it, remove it and install again.
-3. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
-4. Choose **Tools > Echo Portals > Install on selected avatar**.
-5. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
+   `Assets/EchoPortals/Editor` and `Assets/EchoPortals/Shaders`.
+
+To update a copied install, replace only those two folders. **Keep `Assets/EchoPortals/Generated`**.
+An install from 0.1 keeps working after the update. To get the Size slider, Arrows and Clone view on it,
+remove Echo Portals from the avatar and install it again.
+
+## Install on your avatar
+
+1. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
+2. Choose **Tools > Echo Portals > Install on selected avatar**.
+3. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
    off by default, also covered), any part that can't be cut, and the menu that was added. A WARNING line (also
    shown when the install finishes) names materials whose own Dissolve effect the portal replaces. If no part can
    be cut (for example the avatar uses lilToon, not Poiyomi), the installer stops, adds nothing to the avatar and
