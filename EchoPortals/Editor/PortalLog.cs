@@ -48,7 +48,7 @@ public static class PortalLog
         Application.logMessageReceivedThreaded += OnLog;
         Write($"Echo Portals build log {DateTime.Now:yyyy-MM-dd HH:mm:ss}  ({(EditorApplication.isPlayingOrWillChangePlaymode ? "play mode" : "upload / build")})");
         Write($"tool {ToolVersion} | Unity {Application.unityVersion} | {SystemInfo.operatingSystem}");
-        Write($"VRChat SDK {Version(typeof(VRCAvatarDescriptor))} | VRCFury {Version(Type.GetType("VF.Model.VRCFury, VRCFury"))} | NDMF {Version(Type.GetType("nadena.dev.ndmf.BuildContext, nadena.dev.ndmf"))} | Poiyomi/Thry {Version(AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Thry.ThryEditor.ShaderOptimizer", false)).FirstOrDefault(t => t != null))}");
+        Write($"VRChat SDK {Version(typeof(VRCAvatarDescriptor))} | VRCFury {Version(Type.GetType("VF.Model.VRCFury, VRCFury"))} | NDMF {Version(Type.GetType("nadena.dev.ndmf.BuildContext, nadena.dev.ndmf"))} | {PortalShaders.Versions(Version)}");
         Write($"build tools: Modular Avatar {Package("nadena.dev.modular-avatar")} | AAO {Package("com.anatawa12.avatar-optimizer")} | d4rk Avatar Optimizer {D4rk()} | LAC {Package("dev.limitex.avatar-compressor")}");
         Write($"avatar '{avatar.name}'");
         try
@@ -59,7 +59,7 @@ public static class PortalLog
             var bodies = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
             Write($"portal bodies {bodies.Count}: {string.Join(", ", bodies.Select(b => b.name))}");
             foreach (var g in bodies.SelectMany(b => b.sharedMaterials).Where(m => m).GroupBy(m => m.shader ? m.shader.name : "(no shader)"))
-                Write($"  shader '{g.Key}' on {g.Count()} slot(s){(g.Key.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) < 0 && !g.Key.StartsWith("Hidden/Locked") ? "  <- not Poiyomi: not cut" : "")}");
+                Write($"  shader '{g.Key}' on {g.Count()} slot(s){PortalShaders.Describe(g.First())}");
             int empty = bodies.Sum(b => b.sharedMaterials.Count(m => !m));
             if (empty > 0) Write($"  {empty} empty material slot(s)");
         }

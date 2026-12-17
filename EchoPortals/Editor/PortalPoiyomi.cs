@@ -1,0 +1,201 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEditor;
+using UnityEngine;
+
+internal sealed class PortalPoiyomi : IPortalShaderBackend
+{
+    public string Name => "Poiyomi";
+
+    // by shader name: Thry-locked shaders drop the properties of features that are off (an uncut locked material has no _EnableDissolve)
+    public bool Recognizes(Material m) => m && m.shader && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
+
+    public bool IsCut(Material m) =>
+        m && m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
+        && m.HasProperty("_EnableDissolve") && m.GetFloat("_EnableDissolve") == 1;
+
+    // Install swap keys historically read the value even if the shader no longer lists it.
+    public bool Inverted(Material m, bool checkProperty = true) =>
+        (!checkProperty || m.HasProperty("_SphericalDissolveInvert")) && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
+
+    static bool Locked(Material m) => m.shader && m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal);
+
+    public bool CopyAssetOnInstall => true;
+
+    public Material NewBuildCopy(Material source)
+    {
+        // Flatten variants (Thry skips them) and detach the shared shader list before import.
+        // Otherwise unlocking a copy could edit the original.
+        var tmp = UnityEngine.Object.Instantiate(source);
+        if (tmp.parent) tmp.parent = null;
+        tmp.SetOverrideTag("AllLockedGUIDS", "");
+        KeepRenameSuffix(source, tmp);
+        return tmp;
+    }
+
+    public void PrepareCut(Material copy, CutContext context)
+    {
+        if (context.Stage != CutStage.BuildSwap) KeepRenameSuffix(context.Source, copy);
+        if (Locked(copy))
+        {
+            PortalThry.Unlock(copy);
+            if (context.Stage == CutStage.BuildSwap && Locked(copy)) throw new Exception("Poiyomi couldn't unlock a copy of it");
+        }
+    }
+
+    static bool HasDissolve(Material m) => m.HasProperty("_EnableDissolve") && m.HasProperty("_DissolveP2PWorldLocal");
+    static Shader UnlitReplacement() => Shader.Find(".poiyomi/Old Versions/10.0/Poiyomi Pro") ?? Shader.Find(".poiyomi/Poiyomi Toon");
+
+    public bool CanCut(Material unlocked, CutContext context)
+    {
+        if (context.Stage == CutStage.BuildSwap)
+        {
+            if (!HasDissolve(unlocked) || !unlocked.HasProperty("_SphericalDissolveRadius"))
+                throw new Exception($"its shader {unlocked.shader.name} has no Poiyomi point-to-point Dissolve");
+            return true;
+        }
+        return HasDissolve(unlocked) || (context.Stage == CutStage.Body && context.Source.shader.name == "Unlit/Color" && UnlitReplacement() != null);
+    }
+
+    public void EnableCut(Material c, CutContext context)
+    {
+        var m = context.Source;
+        if (context.Stage == CutStage.Body && !HasDissolve(c))
+        {
+            // An upper lash on plain Unlit colour, for example: use Poiyomi with Shading off.
+            var col = m.GetColor("_Color"); int q = m.renderQueue;
+            c.shader = UnlitReplacement();
+            c.SetColor("_Color", col); c.SetFloat("_ShadingEnabled", 0);
+            Dissolve(c); c.renderQueue = q;
+            return;
+        }
+        if (context.Conflicts != null && c.GetFloat("_EnableDissolve") > 0.5f) context.Conflicts.Add(m.name);
+        Dissolve(c);
+        if (context.Stage == CutStage.BuildSwap)
+        {
+            if (c.HasProperty("_SphericalDissolveInvert")) c.SetFloat("_SphericalDissolveInvert", 0);   // wearer side
+            EditorUtility.SetDirty(c);
+        }
+    }
+
+    public void MakeCopyVariant(Material wearer, Material copy, bool atBuild)
+    {
+        if (Locked(copy)) PortalThry.Unlock(copy);
+        if (!atBuild) KeepRenameSuffix(wearer, copy);
+        if (copy.HasProperty("_SphericalDissolveInvert")) copy.SetFloat("_SphericalDissolveInvert", 1);
+        // Viewers with shaders blocked get the fallback shader, which ignores the cut.
+        copy.SetOverrideTag("VRCFallback", "Hidden");
+        EditorUtility.SetDirty(copy);
+    }
+
+    public Material PatchAtBuild(Material m)
+    {
+        PortalPaths.Ensure(PortalPaths.BuildCache);
+        var src = m;
+        if (!Locked(m))
+        {
+            // play mode (Thry only locks on upload) or a material Thry skipped: lock a build copy, never the user's material
+            src = PortalBuildClips.Reuse(m, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
+            KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
+            if (!PortalThry.Lock(src) || !Locked(src))
+                throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
+        }
+        var shader = PortalShaderPatch.PatchedShader(src);
+        if (shader == src.shader) return src;
+        var c = PortalBuildClips.Reuse(src, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
+        c.shader = shader;
+        c.renderQueue = src.renderQueue;
+        foreach (var kw in src.shaderKeywords) c.EnableKeyword(kw);
+        KeepRenameSuffix(src, c);
+        EditorUtility.SetDirty(c);
+        return c;
+    }
+
+    static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+
+    public bool OwnsCurve(string property) => property.IndexOf("Dissolve", StringComparison.Ordinal) >= 0;
+
+    public bool SuffixBroken(Material m, string p)
+    {
+        string Clean(string x) => System.Text.RegularExpressions.Regex.Replace(x, "[^A-Za-z0-9_]", "");
+        for (int i = p.IndexOf('_', 1); i > 0; i = p.IndexOf('_', i + 1))
+            if (m.GetTag(p.Substring(0, i) + "Animated", false, "") == "2")
+                return Clean(p.Substring(i + 1)) != Clean(m.GetTag("thry_rename_suffix", false, m.name));
+        return false;
+    }
+
+    public string Describe(Material m)
+    {
+        var name = m.shader ? m.shader.name : "(no shader)";
+        return !Recognizes(m) && !name.StartsWith("Hidden/Locked") ? "  <- not Poiyomi: not cut" : "";
+    }
+
+    public string VersionInfo(Func<Type, string> version) =>
+        "Poiyomi/Thry " + version(AppDomain.CurrentDomain.GetAssemblies()
+            .Select(a => a.GetType("Thry.ThryEditor.ShaderOptimizer", false)).FirstOrDefault(t => t != null));
+
+    // Poiyomi has one Dissolve per material and the portal cut is it: the material's own dissolve effect is gone on the portal copy
+    public static string OwnDissolveWarning(IEnumerable<string> mats) =>
+        "WARNING these materials used Poiyomi's Dissolve for their own effect; the portal cut replaces it on the portal " +
+        "parts (Poiyomi has one Dissolve per material): " + string.Join(", ", mats.Distinct());
+
+    // Thry names "rename animated" properties <prop>_<suffix>, suffix = tag thry_rename_suffix or else the MATERIAL NAME; the
+    // avatar's clips are written for the original name, so a copy called "Eyes 3" would silently break them: pin the suffix.
+    public static void KeepRenameSuffix(Material src, Material dst)
+    {
+        if (!src || !dst) return;
+        // a locked source: its renamed properties were made with the suffix Thry recorded at lock time (the material may have
+        // been renamed since); unlocking a copy restores them with that one, so relocking must use it too
+        var locked = Locked(src) ? src.GetTag("thry_locked_rename_suffix", false, "") : "";
+        var suffix = !string.IsNullOrEmpty(locked) ? locked : src.GetTag("thry_rename_suffix", false, src.name);
+        if (dst.GetTag("thry_rename_suffix", false, dst.name) != suffix) { dst.SetOverrideTag("thry_rename_suffix", suffix); EditorUtility.SetDirty(dst); }
+    }
+
+    public static void Dissolve(Material c)
+    {
+        // the avatar's own dissolve settings (detail noise, softness, waves, masks) would blur the cut: start from defaults
+        var shader = c.shader;
+        for (int i = 0; i < shader.GetPropertyCount(); i++)
+        {
+            string n = shader.GetPropertyName(i);
+            if (!n.StartsWith("_Dissolve", StringComparison.Ordinal)) continue;
+            switch (shader.GetPropertyType(i))
+            {
+                case UnityEngine.Rendering.ShaderPropertyType.Float:
+                case UnityEngine.Rendering.ShaderPropertyType.Range: c.SetFloat(n, shader.GetPropertyDefaultFloatValue(i)); break;
+                case UnityEngine.Rendering.ShaderPropertyType.Color: c.SetColor(n, shader.GetPropertyDefaultVectorValue(i)); break;
+                case UnityEngine.Rendering.ShaderPropertyType.Vector: c.SetVector(n, shader.GetPropertyDefaultVectorValue(i)); break;
+                case UnityEngine.Rendering.ShaderPropertyType.Texture: c.SetTexture(n, null); break;
+            }
+        }
+        c.SetFloat("_EnableDissolve", 1);
+        c.EnableKeyword("DISTORT");
+        c.SetFloat("_DissolveType", 2);
+        c.SetFloat("_DissolveP2PWorldLocal", 0);
+        c.SetVector("_DissolveStartPoint", new Vector4(0, 0, PortalBuilder.D + 1, 0));
+        c.SetVector("_DissolveEndPoint", new Vector4(0, 0, PortalBuilder.D - 1, 0));
+        c.SetFloat("_DissolveAlpha", 0.5f);
+        if (c.HasProperty("_DissolveP2PEdgeLength")) c.SetFloat("_DissolveP2PEdgeLength", 0.025f);
+        // ring-limited cut (build-patched Poiyomi P2P code): a NEGATIVE spherical radius = ring radius; outside it nothing is cut
+        if (c.HasProperty("_SphericalDissolveRadius")) c.SetFloat("_SphericalDissolveRadius", -PortalBuilder.RingRadius);
+        c.SetColor("_DissolveEdgeColor", new Color(0.3f, 0.85f, 1f, 1f));
+        c.SetFloat("_DissolveEdgeEmission", 5f);
+        c.SetColor("_DissolveTextureColor", new Color(1, 1, 1, 0));
+        if (c.HasProperty("_DissolveEdgeEnabled"))   // Pro 10/11 edge glow; width is in gradient units (start..end = 2 m)
+        {
+            c.SetFloat("_DissolveEdgeEnabled", 1);
+            c.SetFloat("_DissolveEdgeWidth", 0.012f);
+        }
+        if (c.HasProperty("_Mode") && c.GetFloat("_Mode") == 0)
+        {
+            c.SetFloat("_Mode", 1);
+            c.SetFloat("_AlphaForceOpaque", 0);
+            c.SetFloat("_Cutoff", 0.5f);
+            c.renderQueue = 2450;
+            c.SetOverrideTag("RenderType", "TransparentCutout");
+        }
+        else if (c.HasProperty("_AlphaForceOpaque")) c.SetFloat("_AlphaForceOpaque", 0);
+        EditorUtility.SetDirty(c);
+    }
+}

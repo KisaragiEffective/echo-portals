@@ -16,7 +16,6 @@ using VRC.SDKBase.Editor.BuildPipeline;
 public static class PortalShaderPatch
 {
     public const string Marker = "// EchoPortals ring";
-    const string MatFolder = "Assets/_PortalPatched";
     const int Version = 5;   // bump when the inserted code changes (2: dither guard, 3: animatable ring size, 4: hide switch, 5: discard cut pixels)
     // Size slider: the baked radius is multiplied by lerp(PortalSize.Min, PortalSize.Max, _PortalRingSize); the property is
     // added to the patched shader (default 0 = smallest; the menu slider's default puts it at 1x)
@@ -41,9 +40,7 @@ public static class PortalShaderPatch
     static readonly Regex DissolveApply = new Regex(@"(?m)^([ \t]*)(poiFragData\.alpha = lerp\(poiFragData\.alpha, dissolveToTexture\.a, dissolveAlpha \* DISSOLVE_BLEND_MAX\);|poiFragData\.alpha \*= targetAlpha;)[ \t]*\r?$");
     public const string DiscardMarker = "// EchoPortals discard";
 
-    public static bool IsPortalMaterial(Material m) =>
-        m && m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
-        && m.HasProperty("_EnableDissolve") && m.GetFloat("_EnableDissolve") == 1;
+    public static bool IsPortalMaterial(Material m) => PortalShaders.Cut(m) != null;
 
     static string F(float v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
@@ -52,7 +49,7 @@ public static class PortalShaderPatch
     {
         float r0 = -m.GetFloat("_SphericalDissolveRadius");
         string R = $"({F(r0)} * lerp({F(PortalSize.Min)}, {F(PortalSize.Max)}, {SizeProp}))";
-        bool inv = m.HasProperty("_SphericalDissolveInvert") && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
+        bool inv = PortalShaders.Poiyomi.Inverted(m);
         float a = m.HasProperty("_DissolveAlpha") ? m.GetFloat("_DissolveAlpha") : 0.5f;
         int n = 0;
         string outText;
@@ -140,26 +137,11 @@ public static class PortalShaderPatch
     static readonly Dictionary<Material, Material> buildCopies = new Dictionary<Material, Material>();
     static Material BuildCopy(Material m)
     {
-        if (!IsPortalMaterial(m)) return m;
+        var backend = PortalShaders.Cut(m);
+        if (backend == null) return m;
         if (buildCopies.TryGetValue(m, out var c) && c) return c;
-        if (!AssetDatabase.IsValidFolder(MatFolder)) AssetDatabase.CreateFolder("Assets", "_PortalPatched");
-        var src = m;
-        if (!m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal))
-        {
-            // play mode (Thry only locks on upload) or a material Thry skipped: lock a build copy, never the user's material
-            src = PortalBuildClips.Reuse(m, $"{MatFolder}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
-            PortalBuilder.KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
-            if (!PortalThry.Lock(src) || !src.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal))
-                throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
-        }
-        var shader = PatchedShader(src);
-        if (shader == src.shader) return buildCopies[m] = src;
-        c = PortalBuildClips.Reuse(src, $"{MatFolder}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
-        c.shader = shader;
-        c.renderQueue = src.renderQueue;
-        foreach (var kw in src.shaderKeywords) c.EnableKeyword(kw);
-        PortalBuilder.KeepRenameSuffix(src, c);
-        EditorUtility.SetDirty(c);
+        c = backend.PatchAtBuild(m);
+        if (!c) return m;
         return buildCopies[m] = c;
     }
 
@@ -191,7 +173,7 @@ public static class PortalShaderPatch
                     // couldn't convert = part of the body that never goes through the portal: stop the build instead of shipping it
                     if (bodies.Contains(b.path))
                         foreach (var k in frames)
-                            if (k.value is Material um && !IsPortalMaterial(um) && um.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0)
+                            if (k.value is Material um && PortalShaders.NeedsCut(um))
                                 uncut.Add($"'{um.name}' on {b.path}, {b.propertyName.Replace("m_Materials.Array.data", "slot ")}, clip '{clip.name}'" +
                                           (PortalSwapBuild.Why(um) is string w ? $": {w}" : ": not converted (did the material swap step run?)"));
                     bool changed = false;
@@ -213,8 +195,6 @@ public static class PortalShaderPatch
         AssetDatabase.SaveAssets();
         return $"[Portal] shader patch: {slots} renderer slots + {keys} swap keys on {patchedShaders.Count} patched shaders";
     }
-
-    static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
 }
 
 public sealed class PortalShaderPatchBuild : IVRCSDKPreprocessAvatarCallback

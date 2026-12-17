@@ -24,7 +24,6 @@ using VRC.SDKBase.Editor.BuildPipeline;
 public static class PortalSwapBuild
 {
     const string Folder = PortalPaths.BuildCache + "/Swaps";
-    const string LockedGuids = "AllLockedGUIDS";   // Thry: the materials sharing a locked shader
     static readonly Regex SlotRx = new Regex(@"^m_Materials\.Array\.data\[(\d+)\]$");
 
     // per build
@@ -38,10 +37,6 @@ public static class PortalSwapBuild
     public static string Why(Material m) => m != null && why.TryGetValue(m, out var w) ? w : null;
 
     static bool Cut(Material m, out Material c) => (c = CutCopy(m)) != null;
-    static bool IsCut(Material m) => PortalShaderPatch.IsPortalMaterial(m);
-    static bool NeedsCut(Material m) => m && !IsCut(m) && PortalCheck.IsPoiyomi(m);
-    static bool Locked(Material m) => m.shader && m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal);
-    static bool Inverted(Material m) => m.HasProperty("_SphericalDissolveInvert") && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
     static bool Blank(Material m) => m && m.shader && m.shader.name.StartsWith("PortalLab/", StringComparison.Ordinal);
 
     // does copy material c belong with wearer material w? (installer and PortalSwaps keep the file name for copy variants)
@@ -49,10 +44,12 @@ public static class PortalSwapBuild
     {
         if (!w) return !c;
         if (!c) return false;
+        var wearer = PortalShaders.Cut(w);
+        var copy = PortalShaders.Cut(c);
         // VRCFury hands each renderer its own same-named build clone of a material, so wearer-like bodies match by name too
-        if (wearerLike) return c == w || (!IsCut(w) && Blank(c))
-                               || (c.name == w.name && IsCut(c) == IsCut(w) && (!IsCut(w) || Inverted(c) == Inverted(w)));
-        if (IsCut(w)) return Inverted(w) ? c == w : IsCut(c) && Inverted(c) && c.name == w.name;
+        if (wearerLike) return c == w || (wearer == null && Blank(c))
+                               || (c.name == w.name && copy == wearer && (wearer == null || copy.Inverted(c) == wearer.Inverted(w)));
+        if (wearer != null) return wearer.Inverted(w) ? c == w : copy == wearer && copy.Inverted(c) && c.name == w.name;
         return Blank(c);
     }
 
@@ -92,9 +89,10 @@ public static class PortalSwapBuild
         {
             if (!w) return w;
             if (rest.TryGetValue((r, slot, w), out var known)) return known;
-            if (!IsCut(w)) return PortalBuilder.Nothing();   // can't be cut: hidden on every copy
+            var backend = PortalShaders.Cut(w);
+            if (backend == null) return PortalBuilder.Nothing();   // can't be cut: hidden on every copy
             if (wearerLike) return w;
-            return Inverted(w) ? w : CopyVariant(w);
+            return backend.Inverted(w) ? w : CopyVariant(w, backend);
         }
 
         var failed = new List<string>();
@@ -108,7 +106,7 @@ public static class PortalSwapBuild
             for (int i = 0; i < mats.Length; i++)
             {
                 var wm = mats[i];
-                if (NeedsCut(wm))
+                if (PortalShaders.NeedsCut(wm))
                 {
                     if (Cut(wm, out var c)) { mats[i] = wm = c; changed = true; restSlots++; }
                     // the installer couldn't cut this slot either (blank on the copy): stays as it always was
@@ -144,7 +142,7 @@ public static class PortalSwapBuild
                 bool changed = false;
                 var wear = frames.Select(k =>
                 {
-                    if (!(k.value is Material m) || !NeedsCut(m)) return k;
+                    if (!(k.value is Material m) || !PortalShaders.NeedsCut(m)) return k;
                     if (Cut(m, out var c)) { changed = true; keys++; return new ObjectReferenceKeyframe { time = k.time, value = c }; }
                     failed.Add($"'{m.name}' on {b.path}, slot {slot}, clip '{clip.name}': {Why(m)}");
                     return k;
@@ -184,28 +182,24 @@ public static class PortalSwapBuild
                (synced.Count > 0 ? "\n  copy slots set: " + string.Join("\n  ", synced) : "");
     }
 
-    static string Name(Material m) => m ? $"{m.name}#{m.GetInstanceID()}{(IsCut(m) ? (Inverted(m) ? " cut-inv" : " cut") : "")}" : "null";
+    static string Name(Material m)
+    {
+        if (!m) return "null";
+        var backend = PortalShaders.Cut(m);
+        return $"{m.name}#{m.GetInstanceID()}{(backend != null ? (backend.Inverted(m) ? " cut-inv" : " cut") : "")}";
+    }
 
-    // cut build copy of an uncut Poiyomi material (null = can't be cut; the reason goes to why)
+    // cut build copy of an uncut material (null = can't be cut; the reason goes to why)
     static Material CutCopy(Material m)
     {
         if (cuts.TryGetValue(m, out var c)) return c;
         c = null;
         try
         {
-            c = Fresh(m, $"{Safe(m.name)} {PortalBuildClips.Key(m)}");
-            if (Locked(c))
-            {
-                PortalThry.Unlock(c);
-                if (Locked(c)) throw new Exception("Poiyomi couldn't unlock a copy of it");
-            }
-            if (!c.HasProperty("_EnableDissolve") || !c.HasProperty("_DissolveP2PWorldLocal") || !c.HasProperty("_SphericalDissolveRadius"))
-                throw new Exception($"its shader {c.shader.name} has no Poiyomi point-to-point Dissolve");
-            if (c.GetFloat("_EnableDissolve") > 0.5f) ownDissolve.Add(m.name);
-            PortalBuilder.Dissolve(c);
-            if (c.HasProperty("_SphericalDissolveInvert")) c.SetFloat("_SphericalDissolveInvert", 0);   // wearer side
-            EditorUtility.SetDirty(c);
-            if (!IsCut(c)) throw new Exception("the cut settings didn't stick");
+            var backend = PortalShaders.For(m);
+            c = Fresh(backend, m, $"{Safe(m.name)} {PortalBuildClips.Key(m)}");
+            if (!PortalShaders.TryEnableCut(backend, c, new CutContext(CutStage.BuildSwap, m, ownDissolve)) || !backend.IsCut(c))
+                throw new Exception("the cut settings didn't stick");
         }
         catch (Exception e)
         {
@@ -216,32 +210,24 @@ public static class PortalSwapBuild
     }
 
     // the copy body's version of a cut material: same look, inverted cut, hidden for viewers with shaders blocked
-    static Material CopyVariant(Material w)
+    static Material CopyVariant(Material w, IPortalShaderBackend backend)
     {
         if (copyVariants.TryGetValue(w, out var v) && v) return v;
         // same file name in a Copy folder, like the installer's copy variants (Matches() pairs them by name)
-        v = Fresh(w, Safe(w.name), Folder + "/Copy");
-        if (Locked(v)) PortalThry.Unlock(v);
-        if (v.HasProperty("_SphericalDissolveInvert")) v.SetFloat("_SphericalDissolveInvert", 1);
-        v.SetOverrideTag("VRCFallback", "Hidden");
-        EditorUtility.SetDirty(v);
+        v = Fresh(backend, w, Safe(w.name), Folder + "/Copy");
+        backend.MakeCopyVariant(w, v, atBuild: true);
         return copyVariants[w] = v;
     }
 
-    // asset copy of a material in the swap cache, prepared IN MEMORY before it touches the asset database: a variant is
-    // flattened (Thry skips variants) and Thry's shared-shader list is cleared (Thry's import hook would otherwise add the copy
-    // to the original's list, and unlocking the copy would edit the original). Same file every build; two different
+    // Let the backend prepare the copy in memory before import. Same file every build; two different
     // sources with one name in one build get their own files.
-    static Material Fresh(Material src, string fileName, string folder = Folder)
+    static Material Fresh(IPortalShaderBackend backend, Material src, string fileName, string folder = Folder)
     {
         PortalPaths.Ensure(Folder + "/Copy");
         var path = $"{folder}/{fileName}.mat";
         for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
         pathOwner[path] = src;
-        var tmp = UnityEngine.Object.Instantiate(src);
-        if (tmp.parent) tmp.parent = null;
-        tmp.SetOverrideTag(LockedGuids, "");
-        PortalBuilder.KeepRenameSuffix(src, tmp);   // the file name must not change Thry's renamed property names
+        var tmp = backend.NewBuildCopy(src);
         var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
         if (existing)
         {

@@ -35,7 +35,7 @@ public static class PortalGuard
         if (bodies == 0)
             problems.Add("Echo Portals is on this avatar, but none of its meshes is set up as a portal body (no mesh has the portal's " +
                 "FrameA as root bone), so nothing would be cut. Either nothing could be cut when it was installed (the portal needs " +
-                "Poiyomi on the parts that go through), or a prefab revert / re-imported avatar put the original root bones back. " +
+                $"{PortalShaders.Names} on the parts that go through), or a prefab revert / re-imported avatar put the original root bones back. " +
                 "Select the avatar, choose Tools > Echo Portals > Remove from selected avatar, then Install again: the installer " +
                 "says which shaders it can't cut.");
         // its own try: if it can't run, the other checks still do

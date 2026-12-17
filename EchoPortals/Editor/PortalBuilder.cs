@@ -39,7 +39,7 @@ public static class PortalBuilder
         var chest = anim.GetBoneTransform(HumanBodyBones.Chest);
         if (root.transform.Find(RigName)) throw new InvalidOperationException("portal rig already built");
 
-        // materials: dissolve-capable copies
+        // materials: cut-capable copies
         EnsureFolder(matFolder);
         var copies = new Dictionary<Material, Material>();
         var ownDissolve = new List<string>();
@@ -61,13 +61,13 @@ public static class PortalBuilder
             if (odd.Length > 0) report.AppendLine($"{s.name}: {odd.Length} slot(s) stay uncut on the wearer and hidden on the copy: " + string.Join(", ", odd.Select(m => m.name)));
             portalSkins.Add((s, mats));
         }
-        // nothing to cut (e.g. a lilToon avatar): stop before the rig, so the avatar is left as it was
+        // nothing to cut: stop before the rig, so the avatar is left as it was
         if (portalSkins.Count == 0)
         {
             var shaders = skins.SelectMany(s => s.sharedMaterials).Where(m => m).Distinct()
                 .GroupBy(m => m.shader ? m.shader.name : "(no shader)").Select(g => $"{g.Key} ({g.Count()})");
             throw new InvalidOperationException("None of this avatar's meshes can be cut, so Echo Portals wasn't installed. The portal " +
-                "cut needs Poiyomi (Toon 9.3, free Toon 10, Pro 10 or 11) on the parts that should go through.\n" +
+                $"cut needs {PortalShaders.Names} (Toon 9.3, free Toon 10, Pro 10 or 11) on the parts that should go through.\n" +
                 $"Shaders on this avatar's meshes: {string.Join(", ", shaders)}\n" + report.ToString().Trim());
         }
 
@@ -135,42 +135,26 @@ public static class PortalBuilder
         return report.ToString();
     }
 
-    // Poiyomi has one Dissolve per material and the portal cut is it: the material's own dissolve effect is gone on the portal copy
-    public static string OwnDissolveWarning(IEnumerable<string> mats) =>
-        "WARNING these materials used Poiyomi's Dissolve for their own effect; the portal cut replaces it on the portal " +
-        "parts (Poiyomi has one Dissolve per material): " + string.Join(", ", mats.Distinct());
+    // Keep the original public Poiyomi helpers available to editor scripts.
+    public static string OwnDissolveWarning(IEnumerable<string> mats) => PortalPoiyomi.OwnDissolveWarning(mats);
+    public static void KeepRenameSuffix(Material src, Material dst) => PortalPoiyomi.KeepRenameSuffix(src, dst);
+    public static void Dissolve(Material c) => PortalPoiyomi.Dissolve(c);
 
-    // dissolve-capable copy of a body material (null = this slot can't be cut); ownDissolve collects materials whose own
-    // Dissolve effect was on (it is replaced by the cut)
+    // Cut copy of a body material (null = this slot can't be cut).
     static Material PortalMatCopy(Material m, string matFolder, Dictionary<Material, Material> copies, List<string> ownDissolve = null)
     {
         if (!m) return null;
         if (copies.TryGetValue(m, out var c)) return c;
         c = null;
         string path = AssetDatabase.GenerateUniqueAssetPath($"{matFolder}/{Safe(m.name)}.mat");
-        // a material inside a model file (FBX) has no .mat of its own: copy it in memory instead of copying the model file
+        var backend = PortalShaders.ForInstall(m);
         var src = AssetDatabase.GetAssetPath(m);
         bool own = src.EndsWith(".mat", StringComparison.OrdinalIgnoreCase);
-        if (!own) AssetDatabase.CreateAsset(new Material(m), path);
-        if (!own || AssetDatabase.CopyAsset(src, path))
+        if (PortalShaders.CopyForInstall(backend, m, own ? src : null, path))
         {
             c = AssetDatabase.LoadAssetAtPath<Material>(path);
-            KeepRenameSuffix(m, c);
-            if (c.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)) PortalThry.Unlock(c);
-            if (c.HasProperty("_EnableDissolve") && c.HasProperty("_DissolveP2PWorldLocal"))
-            {
-                if (ownDissolve != null && c.GetFloat("_EnableDissolve") > 0.5f) ownDissolve.Add(m.name);
-                Dissolve(c);
-            }
-            else if (m.shader.name == "Unlit/Color" && (Shader.Find(".poiyomi/Old Versions/10.0/Poiyomi Pro") ?? Shader.Find(".poiyomi/Poiyomi Toon")) != null)
-            {
-                // e.g. an upper lash on plain Unlit colour can't be cut -> Poiyomi with Shading off (looks the same)
-                var col = m.GetColor("_Color"); int q = m.renderQueue;
-                c.shader = Shader.Find(".poiyomi/Old Versions/10.0/Poiyomi Pro") ?? Shader.Find(".poiyomi/Poiyomi Toon"); // free Toon fallback
-                c.SetColor("_Color", col); c.SetFloat("_ShadingEnabled", 0);
-                Dissolve(c); c.renderQueue = q;
-            }
-            else { AssetDatabase.DeleteAsset(path); c = null; }   // our own just-made copy of something that can't be cut
+            if (!PortalShaders.TryEnableCut(backend, c, new CutContext(CutStage.Body, m, ownDissolve)))
+            { AssetDatabase.DeleteAsset(path); c = null; }   // our own just-made copy of something that can't be cut
         }
         copies[m] = c;
         return c;
@@ -215,7 +199,7 @@ public static class PortalBuilder
     }
 
     // Add bodies to an EXISTING rig (avatars built before hidden wardrobe was covered, or a new outfit): every skin with a
-    // cuttable Poiyomi slot that isn't a portal body yet gets cut materials, copied bones (only the missing ones) and a copy
+    // cuttable slot that isn't a portal body yet gets cut materials, copied bones (only the missing ones) and a copy
     // renderer; then face links and menu material swaps are brought up to date. names = only these skins (null = all).
     public static string AddBodies(GameObject root, string matFolder, string swapFolder, string[] names = null)
     {
@@ -278,17 +262,6 @@ public static class PortalBuilder
 
     // the copy body needs its own materials: same look, but outside the ring it is hidden (the wearer is shown there)
     static readonly Dictionary<Material, Material> copyVariants = new Dictionary<Material, Material>();
-    // Thry names "rename animated" properties <prop>_<suffix>, suffix = tag thry_rename_suffix or else the MATERIAL NAME; the
-    // avatar's clips are written for the original name, so a copy called "Eyes 3" would silently break them: pin the suffix.
-    public static void KeepRenameSuffix(Material src, Material dst)
-    {
-        if (!src || !dst) return;
-        // a locked source: its renamed properties were made with the suffix Thry recorded at lock time (the material may have
-        // been renamed since); unlocking a copy restores them with that one, so relocking must use it too
-        var locked = src.shader && src.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal) ? src.GetTag("thry_locked_rename_suffix", false, "") : "";
-        var suffix = !string.IsNullOrEmpty(locked) ? locked : src.GetTag("thry_rename_suffix", false, src.name);
-        if (dst.GetTag("thry_rename_suffix", false, dst.name) != suffix) { dst.SetOverrideTag("thry_rename_suffix", suffix); EditorUtility.SetDirty(dst); }
-    }
 
     public static Material CopyVariant(Material wearer)
     {
@@ -297,18 +270,14 @@ public static class PortalBuilder
         var folder = System.IO.Path.GetDirectoryName(src).Replace('\\', '/') + "/Copy";
         EnsureFolder(folder);
         var path = $"{folder}/{System.IO.Path.GetFileName(src)}";
+        var backend = PortalShaders.ForInstall(wearer);
         v = AssetDatabase.LoadAssetAtPath<Material>(path);
         if (!v)
         {
-            AssetDatabase.CopyAsset(src, path);
+            PortalShaders.CopyForInstall(backend, wearer, src, path);
             v = AssetDatabase.LoadAssetAtPath<Material>(path);
         }
-        if (v.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)) PortalThry.Unlock(v);
-        KeepRenameSuffix(wearer, v);
-        if (v.HasProperty("_SphericalDissolveInvert")) v.SetFloat("_SphericalDissolveInvert", 1);
-        // viewers with shaders blocked get the fallback shader, which ignores the cut: hide the copy body for them
-        v.SetOverrideTag("VRCFallback", "Hidden");
-        EditorUtility.SetDirty(v);
+        backend.MakeCopyVariant(wearer, v, atBuild: false);
         return copyVariants[wearer] = v;
     }
 
@@ -342,53 +311,6 @@ public static class PortalBuilder
         r.probeAnchor = probe;
         r.updateWhenOffscreen = true;    // the frame can be metres away from the body
         r.localBounds = new Bounds(new Vector3(0, 0, D), Vector3.one * 4 * D);
-    }
-
-    public static void Dissolve(Material c)
-    {
-        // the avatar's own dissolve settings (detail noise, softness, waves, masks) would blur the cut: start from defaults
-        var shader = c.shader;
-        for (int i = 0; i < shader.GetPropertyCount(); i++)
-        {
-            string n = shader.GetPropertyName(i);
-            if (!n.StartsWith("_Dissolve", StringComparison.Ordinal)) continue;
-            switch (shader.GetPropertyType(i))
-            {
-                case UnityEngine.Rendering.ShaderPropertyType.Float:
-                case UnityEngine.Rendering.ShaderPropertyType.Range: c.SetFloat(n, shader.GetPropertyDefaultFloatValue(i)); break;
-                case UnityEngine.Rendering.ShaderPropertyType.Color: c.SetColor(n, shader.GetPropertyDefaultVectorValue(i)); break;
-                case UnityEngine.Rendering.ShaderPropertyType.Vector: c.SetVector(n, shader.GetPropertyDefaultVectorValue(i)); break;
-                case UnityEngine.Rendering.ShaderPropertyType.Texture: c.SetTexture(n, null); break;
-            }
-        }
-        c.SetFloat("_EnableDissolve", 1);
-        c.EnableKeyword("DISTORT");
-        c.SetFloat("_DissolveType", 2);
-        c.SetFloat("_DissolveP2PWorldLocal", 0);
-        c.SetVector("_DissolveStartPoint", new Vector4(0, 0, D + 1, 0));
-        c.SetVector("_DissolveEndPoint", new Vector4(0, 0, D - 1, 0));
-        c.SetFloat("_DissolveAlpha", 0.5f);
-        if (c.HasProperty("_DissolveP2PEdgeLength")) c.SetFloat("_DissolveP2PEdgeLength", 0.025f);
-        // ring-limited cut (build-patched Poiyomi P2P code): a NEGATIVE spherical radius = ring radius; outside it nothing is cut
-        if (c.HasProperty("_SphericalDissolveRadius")) c.SetFloat("_SphericalDissolveRadius", -RingRadius);
-        c.SetColor("_DissolveEdgeColor", new Color(0.3f, 0.85f, 1f, 1f));
-        c.SetFloat("_DissolveEdgeEmission", 5f);
-        c.SetColor("_DissolveTextureColor", new Color(1, 1, 1, 0));
-        if (c.HasProperty("_DissolveEdgeEnabled"))   // Pro 10/11 edge glow; width is in gradient units (start..end = 2 m)
-        {
-            c.SetFloat("_DissolveEdgeEnabled", 1);
-            c.SetFloat("_DissolveEdgeWidth", 0.012f);
-        }
-        if (c.HasProperty("_Mode") && c.GetFloat("_Mode") == 0)
-        {
-            c.SetFloat("_Mode", 1);
-            c.SetFloat("_AlphaForceOpaque", 0);
-            c.SetFloat("_Cutoff", 0.5f);
-            c.renderQueue = 2450;
-            c.SetOverrideTag("RenderType", "TransparentCutout");
-        }
-        else if (c.HasProperty("_AlphaForceOpaque")) c.SetFloat("_AlphaForceOpaque", 0);
-        EditorUtility.SetDirty(c);
     }
 
     static Transform Portal(Transform rig, string name, Transform hand)

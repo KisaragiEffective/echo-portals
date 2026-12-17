@@ -9,7 +9,7 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // After VRCFury has built the controllers: whatever the menus do to a wearer portal body (wardrobe on/off, parent toggles
 // like hair styles, renderer on/off, material property animations like tattoos/decals/glow) is mirrored onto its copy,
 // so the copy that comes out of B matches what's going into A. Blendshapes are handled by VRCFury BlendShape Link and
-// material swaps by PortalSwaps (install) and PortalSwapBuild (build, 90). Dissolve properties are never mirrored (the copy's dissolve is the portal cut).
+// material swaps by PortalSwaps (install) and PortalSwapBuild (build, 90). Properties owned by the cut are never mirrored.
 public static class PortalMirror
 {
     public static string Apply(GameObject avatar)
@@ -42,7 +42,7 @@ public static class PortalMirror
             {
                 if (byPath.TryGetValue(b.path, out var s))
                 {
-                    bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && b.propertyName.IndexOf("Dissolve", StringComparison.Ordinal) < 0;
+                    bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && !PortalShaders.OwnsCurve(s, b.propertyName);
                     bool onOff = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled";
                     if (!mat && !onOff) continue;
                     var curve = AnimationUtility.GetEditorCurve(clip, b);

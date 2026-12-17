@@ -11,8 +11,8 @@ using VRC.SDK3.Avatars.Components;
 // Earlier in-game misses (pink rings, uncut hair) were of this kind.
 public static class PortalCheck
 {
-    // by shader name: Thry-locked shaders drop the properties of features that are off (an uncut locked material has no _EnableDissolve)
-    public static bool IsPoiyomi(Material m) => m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
+    // Compatibility for external editor scripts that ask about this specific family.
+    public static bool IsPoiyomi(Material m) => PortalShaders.Poiyomi.Recognizes(m);
 
     public static string Run(GameObject avatar)
     {
@@ -59,7 +59,7 @@ public static class PortalCheck
                 bool interesting = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled" || b.propertyName.StartsWith("material.", StringComparison.Ordinal)
                                    || b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
                 if (!interesting) continue;   // blendshapes are linked by VRCFury BlendShape Link
-                if (b.propertyName.IndexOf("Dissolve", StringComparison.Ordinal) >= 0) { dissolveAnims.Add($"{s.name} {b.propertyName}"); continue; }   // the avatar's own dissolve effects: clash, not mirrored
+                if (PortalShaders.OwnsCurve(s, b.propertyName)) { dissolveAnims.Add($"{s.name} {b.propertyName}"); continue; }   // the avatar's own dissolve effects: clash, not mirrored
                 checkedCurves++;
                 var cp = CopyPath(s);
                 if (cp == null) { Miss($"{s.name}: no copy renderer"); continue; }
@@ -77,8 +77,8 @@ public static class PortalCheck
         int cut = 0, special = 0; var uncut = new List<string>();
         foreach (var m in mats)
         {
-            if (PortalShaderPatch.IsPortalMaterial(m)) cut++;
-            else if (m.shader.name.StartsWith("PortalLab/") || !IsPoiyomi(m)) special++;   // Nothing / stencil / custom: stays on the wearer, hidden on the copy
+            if (PortalShaders.Cut(m) != null) cut++;
+            else if (m.shader.name.StartsWith("PortalLab/") || PortalShaders.Named(m) == null) special++;   // Nothing / stencil / custom: stays on the wearer, hidden on the copy
             else uncut.Add(m.name + " (" + m.shader.name + ")");
         }
 
@@ -102,7 +102,7 @@ public static class PortalCheck
         bool Sps(Transform t) { if (sps == null) return false; for (var x = t; x && x != root; x = x.parent) if (x.GetComponent(sps)) return true; var scope = t.parent && t.parent != root ? t.parent : t; return scope.GetComponentsInChildren(sps, true).Length > 0; }
         var outside = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && !wearer.ContainsValue(s) && s.sharedMesh && !Sps(s.transform)
-                        && s.sharedMaterials.Any(m => m && IsPoiyomi(m))
+                        && s.sharedMaterials.Any(m => PortalShaders.Named(m) != null)
                         && CanShow(s.transform) && (s.enabled || toggled.Contains(AnimationUtility.CalculateTransformPath(s.transform, root))))
             .Select(s => s.name).ToList();
         sb.AppendLine(outside.Count == 0 ? "OK: no Poiyomi skin outside the portal set can be shown"
@@ -115,14 +115,6 @@ public static class PortalCheck
         var bodies = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(x => x.rootBone && (x.rootBone.name == "FrameA" || x.rootBone.name == "FrameB"))
             .ToDictionary(x => AnimationUtility.CalculateTransformPath(x.transform, root));
         var dead = new SortedSet<string>(); int noop = 0;
-        string Clean(string x) => System.Text.RegularExpressions.Regex.Replace(x, "[^A-Za-z0-9_]", "");
-        bool SuffixBroken(Material m, string p)
-        {
-            for (int i = p.IndexOf('_', 1); i > 0; i = p.IndexOf('_', i + 1))
-                if (m.GetTag(p.Substring(0, i) + "Animated", false, "") == "2")
-                    return Clean(p.Substring(i + 1)) != Clean(m.GetTag("thry_rename_suffix", false, m.name));
-            return false;
-        }
         bool Live(SkinnedMeshRenderer r, string p) => r && r.sharedMaterials.Any(m => m && m.HasProperty(p));
         foreach (var clip in clips)
             foreach (var b in AnimationUtility.GetCurveBindings(clip))
@@ -133,7 +125,7 @@ public static class PortalCheck
                 if (Live(r, prop)) continue;
                 bool isCopy = r.rootBone.name == "FrameB";
                 var twin = isCopy ? wearer.Values.FirstOrDefault(w => w.name == r.name) : null;
-                if (r.sharedMaterials.Any(m => m && SuffixBroken(m, prop)) || (isCopy && Live(twin, prop)))
+                if (r.sharedMaterials.Any(m => m && PortalShaders.SuffixBroken(m, prop)) || (isCopy && Live(twin, prop)))
                     dead.Add($"{(isCopy ? "copy " : "")}{r.name}.{prop}");
                 else noop++;
             }

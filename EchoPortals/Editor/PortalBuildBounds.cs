@@ -30,7 +30,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         {
             var unhidden = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
                 .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA")
-                .SelectMany(s => s.sharedMaterials).Where(m => m && PortalCheck.IsPoiyomi(m) && !m.HasProperty(PortalShaderPatch.HideProp))
+                .SelectMany(s => s.sharedMaterials).Where(m => PortalShaders.Named(m) != null && !m.HasProperty(PortalShaderPatch.HideProp))
                 .Select(m => m.name).Distinct().ToList();
             if (unhidden.Count > 0)
             {

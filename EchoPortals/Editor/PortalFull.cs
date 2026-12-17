@@ -83,8 +83,8 @@ public static class PortalFull
             EditorUtility.CopySerialized(w, s);
             s.sharedMesh = w.sharedMesh; s.bones = w.bones;
             s.enabled = w.enabled && PortalBuilder.ActiveUnder(w.transform.parent, root.transform);
-            // slots the portal can't cut (no Poiyomi) never hide on you, so on the twin they'd draw twice: blank them
-            s.sharedMaterials = w.sharedMaterials.Select(m => m && PortalCheck.IsPoiyomi(m) ? m : PortalBuilder.Nothing()).ToArray();
+            // slots the portal can't cut never hide on you, so on the twin they'd draw twice: blank them
+            s.sharedMaterials = w.sharedMaterials.Select(m => PortalShaders.Named(m) != null ? m : PortalBuilder.Nothing()).ToArray();
             for (int i = 0; i < w.sharedMesh.blendShapeCount; i++) s.SetBlendShapeWeight(i, w.GetBlendShapeWeight(i));
             s.rootBone = frameB; s.probeAnchor = w.probeAnchor ? w.probeAnchor : hips;
         }

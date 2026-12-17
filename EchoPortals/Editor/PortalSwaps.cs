@@ -68,7 +68,7 @@ public static class PortalSwaps
                             bool wearerLike = csk && wearerBodies.Any(t => csk.transform.IsChildOf(t));   // the twin and clone bodies wear your materials
                             var cb = EditorCurveBinding.PPtrCurve(AnimationUtility.CalculateTransformPath(copy, root.transform), typeof(SkinnedMeshRenderer), b.propertyName);
                             // wearer-like bodies keep your materials, except slots the portal can't cut (blank there, like the body itself)
-                            var wl = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = k.value is Material wm && !PortalCheck.IsPoiyomi(wm) ? PortalBuilder.Nothing() : k.value }).ToArray();
+                            var wl = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = k.value is Material wm && PortalShaders.Named(wm) == null ? PortalBuilder.Nothing() : k.value }).ToArray();
                             AnimationUtility.SetObjectReferenceCurve(clip, cb, wearerLike ? wl : cf);
                             copyCurves++;
                         }
@@ -93,7 +93,7 @@ public static class PortalSwaps
     {
         if (!m) return null;
         var src = AssetDatabase.GetAssetPath(m);
-        if (PortalShaderPatch.IsPortalMaterial(m)) return m;
+        if (PortalShaders.Cut(m) != null) return m;
         if (wearerMats.TryGetValue(m, out var c) && (c || ReferenceEquals(c, null))) return c;   // a destroyed cache entry is re-made
         c = null;
         EnsureFolder(MatFolder);
@@ -103,14 +103,15 @@ public static class PortalSwaps
         var path = $"{MatFolder}/{(own ? System.IO.Path.GetFileNameWithoutExtension(src) : string.Concat(m.name.Split(System.IO.Path.GetInvalidFileNameChars())))} {(guid.Length >= 6 ? guid.Substring(0, 6) : "mem")}.mat";   // guid: two sources with one name
         var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
         if (existing) c = existing;
-        else if (!own) { AssetDatabase.CreateAsset(new Material(m), path); }
-        if (!existing && (!own || AssetDatabase.CopyAsset(src, path)))
+        else
         {
-            c = AssetDatabase.LoadAssetAtPath<Material>(path);
-            PortalBuilder.KeepRenameSuffix(m, c);
-            if (c.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)) PortalThry.Unlock(c);
-            if (c.HasProperty("_EnableDissolve") && c.HasProperty("_DissolveP2PWorldLocal")) PortalBuilder.Dissolve(c);
-            else { AssetDatabase.DeleteAsset(path); c = null; }
+            var backend = PortalShaders.ForInstall(m);
+            if (PortalShaders.CopyForInstall(backend, m, own ? src : null, path))
+            {
+                c = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (!PortalShaders.TryEnableCut(backend, c, new CutContext(CutStage.InstallSwap, m)))
+                { AssetDatabase.DeleteAsset(path); c = null; }
+            }
         }
         return wearerMats[m] = c;
     }
@@ -118,8 +119,9 @@ public static class PortalSwaps
     // what the copy body shows for a swapped-in material: its copy variant, or nothing if it can't be cut
     static Material CopyOf(Material wearerMat)
     {
-        if (PortalShaderPatch.IsPortalMaterial(wearerMat))
-            return wearerMat.GetFloat("_SphericalDissolveInvert") > 0.5f ? wearerMat : PortalBuilder.CopyVariant(wearerMat);
+        var backend = PortalShaders.Cut(wearerMat);
+        if (backend != null)
+            return backend.Inverted(wearerMat, checkProperty: false) ? wearerMat : PortalBuilder.CopyVariant(wearerMat);
         return PortalBuilder.Nothing();
     }
 
