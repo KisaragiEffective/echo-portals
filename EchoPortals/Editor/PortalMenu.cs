@@ -102,6 +102,26 @@ public static class PortalMenu
         EditorUtility.SetDirty(c);
     }
 
+    // the clip of a VRCFury toggle anywhere on the avatar (null if none)
+    public static AnimationClip ToggleClip(GameObject root, string name)
+    {
+        foreach (var m in root.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (!m || m.GetType().FullName != "VF.Model.VRCFury" || FuryName(m) != name) continue;
+            var state = State(m);
+            if (!(state?.GetType().GetField("actions")?.GetValue(state) is System.Collections.IList actions)) continue;
+            foreach (var a in actions)
+            {
+                if (a == null || a.GetType().Name != "AnimationClipAction") continue;
+                var g = a.GetType().GetField("clip")?.GetValue(a);
+                if (g?.GetType().GetField("objRef")?.GetValue(g) is AnimationClip clip) return clip;
+                var id = g?.GetType().GetField("id")?.GetValue(g) as string;
+                if (!string.IsNullOrEmpty(id)) { var c = AssetDatabase.LoadAssetAtPath<AnimationClip>(AssetDatabase.GUIDToAssetPath(id.Split('|')[0])); if (c) return c; }
+            }
+        }
+        return null;
+    }
+
     public static string FuryName(MonoBehaviour m) =>
         m.GetType().GetField("content")?.GetValue(m) is object c ? c.GetType().GetField("name")?.GetValue(c) as string : null;
 

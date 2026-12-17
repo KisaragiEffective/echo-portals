@@ -17,12 +17,19 @@ using VRC.SDKBase.Editor.BuildPipeline;
 //    other way: hips follow PortalB/InB). One body copy (~330-360 constraints).
 //  - A sensor at orange (own body probes, added at build) switches: something of yours is in orange -> your normal meshes
 //    hide (_PortalHide, patched shader v4), the orange exits' copies hide with them, the twin + Rev show. One ring at a
-//    time: whichever ring you are in wins.
+//    time: while something of yours is in orange, orange wins (blue doesn't cut you).
 // Menu: Portal/Full portaling (default off, saved) arms the sensor.
 public static class PortalFull
 {
     public const string Param = "EchoPortals/InB";
     public const string Tag = "EchoPortalsBody";
+
+    // active in the avatar's own hierarchy, whatever the avatar root itself is (an inactive avatar still gets its twin on)
+    static bool ActiveUnder(Transform t, Transform root)
+    {
+        for (; t && t != root; t = t.parent) if (!t.gameObject.activeSelf) return false;
+        return true;
+    }
 
     public static bool Installed(Transform rig) => rig && rig.Find("Twin") && rig.Find("PortalA/Rev");
 
@@ -30,6 +37,13 @@ public static class PortalFull
     {
         var rig = root.transform.Find(PortalBuilder.RigName) ?? throw new InvalidOperationException("build the portal rig first");
         if (Installed(rig)) return "full portaling kept";
+        // check everything that can fail BEFORE touching the scene, so a failed Add never leaves a half install
+        if (Type.GetType("com.vrcfury.api.FuryComponents, com.vrcfury.api") == null) throw new InvalidOperationException("VRCFury's public API wasn't found: update VRCFury");
+        if (!AssetDatabase.IsValidFolder(clipFolder)) throw new InvalidOperationException($"clip folder {clipFolder} not found");
+        if (!rig.Find("PortalA") || !rig.Find("PortalB") || !root.GetComponent<Animator>() || !root.GetComponent<Animator>().isHuman)
+            throw new InvalidOperationException("needs the portal rig (PortalA / PortalB) on a humanoid avatar");
+        // leftovers of an earlier failed or hand-edited install: clear them first (no second Rev / gate / controller)
+        if (rig.Find("Twin") || rig.Find("PortalA/Rev") || rig.Find("PortalB/InB") || rig.Find("PortalB/Ring/FullGate")) Remove(root, clipFolder, matFolder, swapFolder, menu);
         var pA = rig.Find("PortalA"); var pB = rig.Find("PortalB");
         var frameA = PortalBuilder.Frame(pA); var frameB = PortalBuilder.Frame(pB);
         var hips = root.GetComponent<Animator>().GetBoneTransform(HumanBodyBones.Hips);
@@ -74,8 +88,10 @@ public static class PortalFull
             go.SetActive(w.gameObject.activeSelf);
             var s = go.AddComponent<SkinnedMeshRenderer>();
             EditorUtility.CopySerialized(w, s);
-            s.sharedMesh = w.sharedMesh; s.bones = w.bones; s.sharedMaterials = w.sharedMaterials;
-            s.enabled = w.enabled && (!w.transform.parent || w.transform.parent.gameObject.activeInHierarchy);
+            s.sharedMesh = w.sharedMesh; s.bones = w.bones;
+            s.enabled = w.enabled && ActiveUnder(w.transform.parent, root.transform);
+            // slots the portal can't cut (no Poiyomi) never hide on you, so on the twin they'd draw twice: blank them
+            s.sharedMaterials = w.sharedMaterials.Select(m => m && PortalCheck.IsPoiyomi(m) ? m : PortalBuilder.Nothing()).ToArray();
             for (int i = 0; i < w.sharedMesh.blendShapeCount; i++) s.SetBlendShapeWeight(i, w.GetBlendShapeWeight(i));
             s.rootBone = frameB; s.probeAnchor = w.probeAnchor ? w.probeAnchor : hips;
         }
@@ -119,7 +135,8 @@ public static class PortalFull
         fc.GetType().GetMethod("AddGlobalParam").Invoke(fc, new object[] { Param });
 
         var placeB = AssetDatabase.LoadAssetAtPath<AnimationClip>($"{clipFolder}/PlaceB.anim");
-        if (placeB)
+        if (!placeB) Debug.LogWarning($"[Echo Portals] {clipFolder}/PlaceB.anim not found: placing orange may switch the way back on while orange is in your hand");
+        else
         {
             AnimationUtility.SetEditorCurve(placeB, EditorCurveBinding.FloatCurve(P(gate), typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0, 1f / 60f, 0));
             EditorUtility.SetDirty(placeB);
@@ -189,7 +206,7 @@ public sealed class PortalFullBuild : IVRCSDKPreprocessAvatarCallback
     {
         var rig = avatar.transform.Find(PortalBuilder.RigName);
         if (!PortalFull.Installed(rig)) return true;
-        Debug.Log($"[Portal] full portaling: {PortalFull.AddProbes(avatar)} body probes for the orange sensor");
-        return true;
+        try { Debug.Log($"[Portal] full portaling: {PortalFull.AddProbes(avatar)} body probes for the orange sensor"); return true; }
+        catch (Exception e) { Debug.LogError("[Portal] full portaling build step failed: " + e); return false; }
     }
 }

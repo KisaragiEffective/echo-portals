@@ -21,6 +21,8 @@ public static class PortalSwaps
         var log = new System.Text.StringBuilder();
         var rig = root.transform.Find(PortalBuilder.RigName);
         var copyRoots = PortalExits.Copies(rig);
+        // bodies that wear YOUR materials (cut like you): the twin and each clone body; every other copy wears copy variants
+        var wearerBodies = rig.Cast<Transform>().Where(t => t.name == "Twin" || System.Text.RegularExpressions.Regex.IsMatch(t.name, @"^Clone\d+$")).ToList();
         // wearer portal bodies by avatar path
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig))
@@ -62,7 +64,7 @@ public static class PortalSwaps
                             // a clone body / the full-portaling twin is cut like the wearer: it wears the wearer's portal materials
                             // (copy variants live in a "Copy" folder), so its swaps keep the wearer's materials too
                             var csk = copy.GetComponent<SkinnedMeshRenderer>();
-                            bool wearerLike = csk && !csk.sharedMaterials.Any(m => m && AssetDatabase.GetAssetPath(m).Contains("/Copy/"));
+                            bool wearerLike = csk && wearerBodies.Any(t => csk.transform.IsChildOf(t));   // the twin and clone bodies wear your materials
                             var cb = EditorCurveBinding.PPtrCurve(AnimationUtility.CalculateTransformPath(copy, root.transform), typeof(SkinnedMeshRenderer), b.propertyName);
                             AnimationUtility.SetObjectReferenceCurve(clip, cb, wearerLike ? wear : cf);
                             copyCurves++;

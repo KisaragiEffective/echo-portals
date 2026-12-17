@@ -36,10 +36,16 @@ public class PortalPlanner : EditorWindow
         public int portalSkins, portalSlots, portalTris, perCopyConstraints;
         public bool sps;
         // the last test or upload build of this avatar (EditorPrefs, written by PortalBuildBounds)
-        public bool built; public int builtConstraints, builtContacts, builtExits, builtExitContacts; public bool builtFull; public int builtFullContacts; public string builtAt;
+        public bool built; public int builtConstraints, builtContacts, builtCopies; public bool builtFull; public int builtFullContacts; public string builtAt;
     }
 
-    public static string BuildKey(string avatarName) => "EchoPortals.LastBuild." + avatarName.Replace("(Clone)", "").Trim();
+    // per project + per avatar (its blueprint id when it has one, else its name): another project's or avatar's build never feeds this one
+    public static string BuildKey(GameObject avatar)
+    {
+        var pm = avatar.GetComponent<VRC.Core.PipelineManager>();
+        var id = pm && !string.IsNullOrEmpty(pm.blueprintId) ? pm.blueprintId : avatar.name.Replace("(Clone)", "").Trim();
+        return $"EchoPortals.LastBuild.{Application.dataPath.GetHashCode():x8}.{id}";
+    }
 
     static int Tris(Mesh m) { if (!m) return 0; int n = 0; for (int i = 0; i < m.subMeshCount; i++) n += (int)m.GetIndexCount(i) / 3; return n; }
 
@@ -62,26 +68,31 @@ public class PortalPlanner : EditorWindow
         n.portalSkins = wearer.Count; n.portalSlots = wearer.Sum(s => s.sharedMaterials.Length); n.portalTris = wearer.Sum(s => Tris(s.sharedMesh));
         var flip = n.rig.Find("PortalB/Flip");
         n.perCopyConstraints = flip ? flip.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length : 0;
-        var rec = EditorPrefs.GetString(BuildKey(root.name), "").Split('|');
+        var rec = EditorPrefs.GetString(BuildKey(root), "").Split('|');
         if (rec.Length >= 6 && int.TryParse(rec[0], out var bc) && int.TryParse(rec[1], out var bk) && int.TryParse(rec[2], out var be) && int.TryParse(rec[3], out var bx))
-        { n.built = true; n.builtConstraints = bc; n.builtContacts = bk; n.builtExits = be; n.builtExitContacts = bx; int.TryParse(rec[4], out n.builtFullContacts); n.builtFull = n.builtFullContacts > 0; n.builtAt = rec[5]; }
+        { n.built = true; n.builtConstraints = bc; n.builtContacts = bk; n.builtCopies = be; int.TryParse(rec[4], out n.builtFullContacts); n.builtFull = n.builtFullContacts > 0; n.builtAt = rec[5]; }
         return n;
     }
 
     // ---- what a plan costs -------------------------------------------------------------------------------------------
-    public sealed class Cost { public int copies, constraints, contacts, skins, slots, tris; }
+    public sealed class Cost { public int copies, constraints, contacts, skins, slots, tris; public bool fromBuild; }
 
     public static Cost Plan(Now n, int exits, bool clone, bool full)
     {
         int copies = exits + (clone ? 2 : 0) + (full ? 1 : 0);
         int dCopies = copies - n.bodyCopies;
         int dTwin = (full ? 1 : 0) - (n.full ? 1 : 0);   // the twin is your meshes again on your own bones: meshes, no constraints
-        int dRings = ((clone ? 2 : 0) - (n.clone ? 2 : 0)) * 2;   // the clone's two rings follow their spots
+        // outside the body copies: the clone's anchor, HipsRel, two spots, two rings and its InA (7); full portaling's InB (1)
+        int dExtra = ((clone ? 7 : 0) - (n.clone ? 7 : 0)) + ((full ? 1 : 0) - (n.full ? 1 : 0));
+        // a build that matches the scene (same body copies) is the real, trimmed count to start from; added copies are
+        // counted untrimmed (the build trims ~5-10% of them), so the estimate errs high
+        bool fromBuild = n.built && n.builtCopies == n.bodyCopies;
         return new Cost
         {
             copies = copies,
-            constraints = n.constraints + dCopies * n.perCopyConstraints + dRings,
-            // full portaling = orange sensor + 9 body probes. SPS goes through orange exit 1 only, so extra exits add no contacts;
+            fromBuild = fromBuild,
+            constraints = (fromBuild ? n.builtConstraints : n.constraints) + dCopies * n.perCopyConstraints + dExtra,
+            // full portaling = orange sensor + body probes (up to 13, fewer when bones are missing). SPS goes through orange exit 1 only, so extra exits add no contacts;
             // with a build on record start from its real count (SPS copies are only made at build)
             contacts = n.built
                 ? n.builtContacts + ((full ? PortalFull.Contacts : 0) - (n.builtFull ? n.builtFullContacts : 0))
@@ -95,17 +106,28 @@ public class PortalPlanner : EditorWindow
     // portal assets live next to the portal materials: <base>/Mats/..., <base>/Clips, <base>/Swaps
     public static (string clips, string mats, string swaps) Folders(GameObject root, Transform rig)
     {
-        var work = PortalInstaller.WorkFolder(root);   // the installer's own folders win (a user's "/Mats/" folder can't confuse it)
-        if (AssetDatabase.IsValidFolder(work + "/Clips")) return (work + "/Clips", work + "/Mats", work + "/Swaps");
+        // the avatar's own "Portal On" clip says where its portal files are (a renamed avatar keeps them)
+        var on = PortalMenu.ToggleClip(root, "Portal/Portal On");
+        string clips = on ? System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(on)).Replace('\\', '/') : PortalInstaller.WorkFolder(root) + "/Clips";
+        // a duplicated avatar shares those files: changing one would change (or delete) the other's
+        foreach (var d in UnityEngine.Object.FindObjectsOfType<VRCAvatarDescriptor>(true))
+        {
+            if (d.gameObject == root || !d.gameObject.scene.IsValid() || !d.transform.Find(PortalBuilder.RigName)) continue;
+            var other = PortalMenu.ToggleClip(d.gameObject, "Portal/Portal On");
+            if (on && other == on) throw new InvalidOperationException($"'{root.name}' shares its portal files with '{d.name}' (a duplicate?). Remove Echo Portals from one of them and install it again there.");
+        }
+        var b = clips.EndsWith("/Clips", StringComparison.Ordinal) ? clips.Substring(0, clips.Length - "/Clips".Length) : clips;
+        // the portal materials sit in <base>/Mats or one folder below it (copy and swap variants in Copy/ and Swap/)
         var mat = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA")
-            .SelectMany(s => s.sharedMaterials).Select(AssetDatabase.GetAssetPath).FirstOrDefault(p => p.Contains("/Mats/"));
-        if (mat == null) { var w = PortalInstaller.WorkFolder(root); return (w + "/Clips", w + "/Mats", w + "/Swaps"); }
-        int i = mat.IndexOf("/Mats/", StringComparison.Ordinal);
-        var b = mat.Substring(0, i);
-        var rest = mat.Substring(i + "/Mats/".Length);
-        var matFolder = b + "/Mats" + (rest.Contains("/") && !rest.StartsWith("Copy/") && !rest.StartsWith("Swap/") ? "/" + rest.Substring(0, rest.IndexOf('/')) : "");
-        return (b + "/Clips", matFolder, b + "/Swaps");
+            .SelectMany(s => s.sharedMaterials).Select(AssetDatabase.GetAssetPath).FirstOrDefault(p => p.StartsWith(b + "/Mats/", StringComparison.Ordinal));
+        var matFolder = b + "/Mats";
+        if (mat != null)
+        {
+            var rest = mat.Substring(matFolder.Length + 1);
+            if (rest.Contains("/") && !rest.StartsWith("Copy/") && !rest.StartsWith("Swap/")) matFolder += "/" + rest.Substring(0, rest.IndexOf('/'));
+        }
+        return (clips, matFolder, b + "/Swaps");
     }
 
     // ---- window ------------------------------------------------------------------------------------------------------
@@ -113,7 +135,7 @@ public class PortalPlanner : EditorWindow
     {
         scroll = EditorGUILayout.BeginScrollView(scroll);
         var sel = Selection.activeGameObject ? Selection.activeGameObject.GetComponentInParent<VRCAvatarDescriptor>(true) : null;
-        if (!avatar && sel) avatar = sel.gameObject;
+        if (!avatar && sel) { avatar = sel.gameObject; planLoaded = false; }
         var picked = (GameObject)EditorGUILayout.ObjectField("Avatar", avatar, typeof(GameObject), true);
         if (picked != avatar) { avatar = picked; planLoaded = false; }
         if (!avatar || !avatar.GetComponent<VRCAvatarDescriptor>())
@@ -153,7 +175,7 @@ public class PortalPlanner : EditorWindow
         EditorGUILayout.Space(8);
         EditorGUILayout.LabelField("What it costs", EditorStyles.boldLabel);
         Bar($"Body copies: {c.copies} of {PortalExits.MaxCopies}", c.copies / (float)PortalExits.MaxCopies);
-        Bar($"Constraints: about {c.constraints:N0} of {ConstraintCap:N0} (the build trims some)", c.constraints / (float)ConstraintCap);
+        Bar($"Constraints: about {c.constraints:N0} of {ConstraintCap:N0}" + (c.fromBuild ? $" (from your build {now.builtAt})" : " (the build trims some)"), c.constraints / (float)ConstraintCap);
         Bar(now.built ? $"Contacts: about {c.contacts} of {ContactCap} (from your build {now.builtAt})" : $"Contacts: {c.contacts} of {ContactCap}{(now.sps ? " + SPS copies at build" : "")}", c.contacts / (float)ContactCap);
         Rank("Skinned meshes", c.skins, PoorSkins);
         Rank("Material slots", c.slots, PoorSlots);
@@ -178,6 +200,11 @@ public class PortalPlanner : EditorWindow
 
     void Apply(Now now)
     {
+        var gone = new List<string>();
+        if (now.full && !full) gone.Add("full portaling (the twin, the way-back body, the orange sensor)");
+        if (now.clone && !clone) gone.Add("the clone and its two portals");
+        if (exits < now.exits) gone.Add($"orange exit{(now.exits - exits > 1 ? "s" : "")} {string.Join(", ", Enumerable.Range(exits + 1, now.exits - exits))} and where you placed them");
+        if (gone.Count > 0 && !EditorUtility.DisplayDialog("Echo Portals", "This deletes:\n- " + string.Join("\n- ", gone) + "\n\nThere's no undo; adding them back later puts them back as new.", "Delete and apply", "Cancel")) return;
         var (clips, mats, swaps) = Folders(avatar, now.rig);
         Run(() =>
         {
@@ -189,7 +216,7 @@ public class PortalPlanner : EditorWindow
             if (exits > now.exits) log.Add(PortalExits.Add(avatar, exits, clips, mats, swaps));
             if (!now.clone && clone) log.Add(PortalClone.Add(avatar, 1, clips, mats, swaps));
             if (!now.full && full) log.Add(PortalFull.Add(avatar, clips, mats, swaps));
-            if (exits < now.exits) log.Add(PortalSwaps.Apply(avatar, mats, swaps).Trim());   // drop the removed exits' swap curves
+            if (exits < now.exits) log.Add(PortalSwaps.Apply(avatar, mats, swaps).Trim());   // re-wire the swaps for the bodies that are left
             AssetDatabase.SaveAssets();
             return string.Join("\n", log);
         });

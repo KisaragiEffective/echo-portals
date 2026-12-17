@@ -12,7 +12,7 @@ using VRC.SDK3.Avatars.Components;
 public static class PortalCheck
 {
     // by shader name: Thry-locked shaders drop the properties of features that are off (an uncut locked material has no _EnableDissolve)
-    static bool IsPoiyomi(Material m) => m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
+    public static bool IsPoiyomi(Material m) => m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
 
     public static string Run(GameObject avatar)
     {

@@ -24,14 +24,26 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         // last Echo Portals step: VRChat's hard caps, counted after the bone trim (every exit / clone adds a body copy)
         int cons = avatar.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length;
         int contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;
+        // full portaling hides your own meshes with _PortalHide: a shader the patcher skipped would leave you visible
+        // next to the twin
+        if (PortalFull.Installed(rig))
+        {
+            var unhidden = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+                .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA")
+                .SelectMany(s => s.sharedMaterials).Where(m => m && PortalCheck.IsPoiyomi(m) && !m.HasProperty(PortalShaderPatch.HideProp))
+                .Select(m => m.name).Distinct().ToList();
+            if (unhidden.Count > 0)
+            {
+                Debug.LogError($"[Portal] build stopped: full portaling can't hide these materials ({string.Join(", ", unhidden)}): their shader wasn't patched. Unlock and re-lock them, or turn full portaling off in Tools > Echo Portals > Planner.");
+                return false;
+            }
+        }
         // for the planner: what this avatar really came to (SPS adds contacts only at build)
-        var exits = PortalExits.All(rig);
-        int exitContacts = exits.Sum(e => e.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length);
-        UnityEditor.EditorPrefs.SetString(PortalPlanner.BuildKey(avatar.name), $"{cons}|{contacts}|{exits.Count}|{exitContacts}|{(PortalFull.Installed(rig) ? avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Count(k => k.name == "PortalBodyProbe" || k.name == "FullSense") : 0)}|{System.DateTime.Now:yyyy-MM-dd HH:mm}");
+        UnityEditor.EditorPrefs.SetString(PortalPlanner.BuildKey(avatar), $"{cons}|{contacts}|{PortalExits.BodyCopies(rig)}|0|{(PortalFull.Installed(rig) ? avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Count(k => k.name == "PortalBodyProbe" || k.name == "FullSense") : 0)}|{System.DateTime.Now:yyyy-MM-dd HH:mm}");
         if (cons > 2000 || contacts > 256)
         {
             Debug.LogError($"[Portal] build stopped: {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +
-                           "Remove an orange exit or the clone and install again.");
+                           "Use fewer bodies in Tools > Echo Portals > Planner.");
             return false;
         }
         return true;
