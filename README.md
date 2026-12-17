@@ -100,6 +100,9 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
 - d4rk Avatar Optimizer is set to optimize the avatar (see Requirements);
 - none of the avatar's meshes is a portal part (nothing could be cut at install, or a prefab revert / re-imported
   avatar undid it): remove Echo Portals from the avatar and install it again;
+- a portal menu toggle could never be switched off, because its parts were changed by hand in the scene (a ring
+  switched on, *Freeze To World* unticked on SpotA or SpotB): VRCFury takes each toggle's "off" from the scene. Put them
+  back, or remove Echo Portals and install it again, and try things out with the menu in play mode;
 - your Poiyomi version's dissolve code isn't recognised;
 - a menu swaps a material the portal can't cut onto a portal part (the error names the material, the part and the
   animation): switch that material swap off, or use a Poiyomi material with Dissolve there;

@@ -12,6 +12,8 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // - d4rk Avatar Optimizer set to optimize this avatar: it runs before the portal build steps (-1025, or -15 with Modular
 //   Avatar), merges skinned meshes under ONE root bone per merged mesh (the cut needs FrameA on the wearer's meshes and
 //   FrameB on each copy) and rebuilds the animator in its own folder. Not supported yet.
+// - "off equals on": a portal menu toggle whose parts already sit at their ON value in the scene can never be switched off
+//   (VRCFury takes each toggle's off values from the scene), e.g. a ring switched on or Freeze To World unticked by hand.
 // d4rk is read by reflection (type and settings names as in d4rk 4.5), so the project compiles without it.
 public static class PortalGuard
 {
@@ -35,9 +37,93 @@ public static class PortalGuard
                 "Poiyomi on the parts that go through), or a prefab revert / re-imported avatar put the original root bones back. " +
                 "Select the avatar, choose Tools > Echo Portals > Remove from selected avatar, then Install again: the installer " +
                 "says which shaders it can't cut.");
+        var stuck = StuckToggles(avatar);
+        if (stuck.Count > 0)
+            problems.Add("These Echo Portals menu toggles could never be switched off: VRCFury takes each toggle's \"off\" from how " +
+                "the avatar is set up in the scene, and these parts are already set the way the toggle sets them when on:\n  - " +
+                string.Join("\n  - ", stuck) + "\nPut them back (or Remove Echo Portals from the avatar and Install it again), and " +
+                "try the portals out with the menu in play mode instead of changing the portal objects in the scene.");
         var d4rk = D4rk(avatar);
         if (d4rk != null) problems.Add(d4rk);
         return problems.Count == 0 ? null : string.Join("\n", problems);
+    }
+
+    // "off equals on": VRCFury records every toggle's off (default) values from the scene when it builds, so a toggle whose
+    // animated values already sit at its ON value in the scene can never be switched off (a ring switched on in the scene,
+    // Freeze To World unticked on a portal while placing it, ...). Every Echo Portals toggle leaves its parts in the OFF pose
+    // in the scene, the default-on Arrows included, so the rule holds for each non-slider VRCFury toggle on the rig.
+    // Only constant clip values the editor can read back are compared (sliders, material curves and swaps are skipped).
+    public static List<string> StuckToggles(GameObject avatar)
+    {
+        var stuck = new List<string>();
+        var rig = avatar.transform.Find(PortalBuilder.RigName);
+        if (!rig) return stuck;
+        foreach (var m in rig.GetComponentsInChildren<MonoBehaviour>(true))
+        {
+            if (!m || m.GetType().FullName != "VF.Model.VRCFury") continue;
+            var content = m.GetType().GetField("content")?.GetValue(m);
+            if (content == null || content.GetType().Name != "Toggle") continue;
+            if (content.GetType().GetField("slider")?.GetValue(content) is bool slider && slider) continue;
+            var name = content.GetType().GetField("name")?.GetValue(content) as string ?? "?";
+            foreach (var clip in ToggleClips(content))
+                foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                {
+                    var curve = AnimationUtility.GetEditorCurve(clip, b);
+                    if (curve == null || curve.length == 0) continue;
+                    float on = curve.keys[0].value;
+                    if (curve.keys.Any(k => Mathf.Abs(k.value - on) > 1e-4f)) continue;   // not a constant pose
+                    if (!TryRead(avatar, b, out float now)) continue;
+                    if (Mathf.Abs(now - on) > 1e-4f) continue;
+                    stuck.Add($"'{name}': {Describe(b, on)}");
+                }
+        }
+        return stuck;
+    }
+
+    // the scene value of an animated property; components AnimationUtility can't read (VRC constraints) via their
+    // serialized field
+    static bool TryRead(GameObject avatar, EditorCurveBinding b, out float value)
+    {
+        if (AnimationUtility.GetFloatValue(avatar, b, out value)) return true;
+        value = 0;
+        if (!typeof(Component).IsAssignableFrom(b.type)) return false;
+        var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
+        var comp = t ? t.GetComponent(b.type) : null;
+        if (!comp) return false;
+        var p = new SerializedObject(comp).FindProperty(b.propertyName);
+        if (p == null) return false;
+        switch (p.propertyType)
+        {
+            case SerializedPropertyType.Boolean: value = p.boolValue ? 1 : 0; return true;
+            case SerializedPropertyType.Float: value = p.floatValue; return true;
+            case SerializedPropertyType.Integer: value = p.intValue; return true;
+            default: return false;
+        }
+    }
+
+    static IEnumerable<AnimationClip> ToggleClips(object content)
+    {
+        var state = content.GetType().GetField("state")?.GetValue(content);
+        if (!(state?.GetType().GetField("actions")?.GetValue(state) is System.Collections.IList actions)) yield break;
+        foreach (var a in actions)
+        {
+            if (a == null || a.GetType().Name != "AnimationClipAction") continue;
+            var g = a.GetType().GetField("clip")?.GetValue(a);
+            var clip = g?.GetType().GetField("objRef")?.GetValue(g) as AnimationClip;
+            if (!clip && g?.GetType().GetField("id")?.GetValue(g) is string id && id.Length > 0)
+                clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(AssetDatabase.GUIDToAssetPath(id.Split('|')[0]));
+            if (clip) yield return clip;
+        }
+    }
+
+    static string Describe(EditorCurveBinding b, float on)
+    {
+        string path = string.IsNullOrEmpty(b.path) ? "(avatar root)" : b.path;
+        if (b.type == typeof(GameObject) && b.propertyName == "m_IsActive")
+            return $"'{path}' is switched {(on > 0.5f ? "ON" : "OFF")} in the scene, which is what the toggle does when on";
+        if (b.propertyName == "FreezeToWorld")
+            return $"'Freeze To World' on the {b.type.Name} of '{path}' is {(on > 0.5f ? "ticked" : "unticked")} in the scene, which is what the toggle does when on (it must be {(on > 0.5f ? "unticked" : "ticked")})";
+        return $"{b.type.Name}.{b.propertyName} on '{path}' is {on:0.###} in the scene, the value the toggle sets when on";
     }
 
     // mirrors d4rk's own build hook: does it optimize this avatar in this build?
