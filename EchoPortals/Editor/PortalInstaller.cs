@@ -30,7 +30,13 @@ public static class PortalInstaller
     {
         var root = Selected();
         if (!root) { EditorUtility.DisplayDialog("Echo Portals", "Select your avatar (the object with the VRC Avatar Descriptor) first.", "OK"); return; }
-        try { Debug.Log(Install(root)); EditorUtility.DisplayDialog("Echo Portals", "Installed. Menu: Portal.", "OK"); }
+        try
+        {
+            var report = Install(root);
+            Debug.Log(report);
+            var warnings = string.Join("\n\n", report.Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("WARNING")));
+            EditorUtility.DisplayDialog("Echo Portals", "Installed. Menu: Portal." + (warnings.Length > 0 ? "\n\n" + warnings : ""), "OK");
+        }
         catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
     }
 
@@ -134,6 +140,7 @@ public static class PortalInstaller
         EditorUtility.SetDirty(root);
         UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(root.scene);
         AssetDatabase.SaveAssets();
+        foreach (var w in log.ToString().Split('\n').Select(l => l.Trim()).Where(l => l.StartsWith("WARNING"))) Debug.LogWarning("[Echo Portals] " + w);
         return "[Echo Portals] installed on " + root.name + "\n" + log;
     }
 

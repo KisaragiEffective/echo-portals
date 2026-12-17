@@ -13,7 +13,7 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // Logs/EchoPortals/last-build.txt with the question: it holds no account data, only your project's names and versions.
 public static class PortalLog
 {
-    public const string ToolVersion = "0.2.0";
+    public const string ToolVersion = "0.2.1";
     static string file;
     static int errors;
     static bool pointed;
@@ -49,6 +49,7 @@ public static class PortalLog
         Write($"Echo Portals build log {DateTime.Now:yyyy-MM-dd HH:mm:ss}  ({(EditorApplication.isPlayingOrWillChangePlaymode ? "play mode" : "upload / build")})");
         Write($"tool {ToolVersion} | Unity {Application.unityVersion} | {SystemInfo.operatingSystem}");
         Write($"VRChat SDK {Version(typeof(VRCAvatarDescriptor))} | VRCFury {Version(Type.GetType("VF.Model.VRCFury, VRCFury"))} | NDMF {Version(Type.GetType("nadena.dev.ndmf.BuildContext, nadena.dev.ndmf"))} | Poiyomi/Thry {Version(AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("Thry.ThryEditor.ShaderOptimizer", false)).FirstOrDefault(t => t != null))}");
+        Write($"build tools: Modular Avatar {Package("nadena.dev.modular-avatar")} | AAO {Package("com.anatawa12.avatar-optimizer")} | d4rk Avatar Optimizer {D4rk()} | LAC {Package("dev.limitex.avatar-compressor")}");
         Write($"avatar '{avatar.name}'");
         try
         {
@@ -64,6 +65,18 @@ public static class PortalLog
         }
         catch (Exception e) { Write("(couldn't read the avatar: " + e.Message + ")"); }
         Write("---- build ----");
+    }
+
+    static string Package(string id)
+    {
+        try { var p = UnityEditor.PackageManager.PackageInfo.FindForAssetPath("Packages/" + id); return p != null ? p.version : "-"; }
+        catch { return "?"; }
+    }
+
+    static string D4rk()
+    {
+        try { var t = PortalGuard.D4rkType(); return t == null ? "-" : Version(t); }
+        catch { return "?"; }
     }
 
     static string Version(Type t)

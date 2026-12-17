@@ -55,7 +55,7 @@ public static class PortalSps
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         var fx = d.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
         if (!fx) throw new Exception("built FX controller missing");
-        if (!PortalBuildClips.Generated(fx)) throw new Exception("FX controller is a project asset, refusing to edit it: " + AssetDatabase.GetAssetPath(fx));
+        if (!PortalBuildClips.Generated(fx)) throw new Exception("the built FX controller isn't a VRCFury / NDMF build copy, so Echo Portals won't edit it: " + AssetDatabase.GetAssetPath(fx) + " (another build tool, e.g. an avatar optimizer, rebuilt it before Echo Portals ran)");
 
         // the copy's body bones: wearer bone under hips -> copy under Flip (same relative path from hips' parent)
         Transform BodyCopy(Transform w)

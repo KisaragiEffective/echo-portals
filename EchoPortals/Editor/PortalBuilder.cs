@@ -42,7 +42,8 @@ public static class PortalBuilder
         // materials: dissolve-capable copies
         EnsureFolder(matFolder);
         var copies = new Dictionary<Material, Material>();
-        Material PortalMat(Material m) => PortalMatCopy(m, matFolder, copies);
+        var ownDissolve = new List<string>();
+        Material PortalMat(Material m) => PortalMatCopy(m, matFolder, copies, ownDissolve);
 
         // hidden skins too (wardrobe that's off by default can be switched on by a menu); EditorOnly never ships
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
@@ -59,6 +60,15 @@ public static class PortalBuilder
             var odd = s.sharedMaterials.Where(m => m && !copies[m]).ToArray();
             if (odd.Length > 0) report.AppendLine($"{s.name}: {odd.Length} slot(s) stay uncut on the wearer and hidden on the copy: " + string.Join(", ", odd.Select(m => m.name)));
             portalSkins.Add((s, mats));
+        }
+        // nothing to cut (e.g. a lilToon avatar): stop before the rig, so the avatar is left as it was
+        if (portalSkins.Count == 0)
+        {
+            var shaders = skins.SelectMany(s => s.sharedMaterials).Where(m => m).Distinct()
+                .GroupBy(m => m.shader ? m.shader.name : "(no shader)").Select(g => $"{g.Key} ({g.Count()})");
+            throw new InvalidOperationException("None of this avatar's meshes can be cut, so Echo Portals wasn't installed. The portal " +
+                "cut needs Poiyomi (Toon 9.3, free Toon 10, Pro 10 or 11) on the parts that should go through.\n" +
+                $"Shaders on this avatar's meshes: {string.Join(", ", shaders)}\n" + report.ToString().Trim());
         }
 
         // rig
@@ -112,6 +122,7 @@ public static class PortalBuilder
         }
         if (extraBones > 0) report.AppendLine($"bones of separate armatures copied: {extraBones}");
         report.AppendLine($"portal skins {portalSkins.Count}: " + string.Join(", ", portalSkins.Select(p => p.skin.name + (p.skin.gameObject.activeInHierarchy && p.skin.enabled ? "" : " (off)"))));
+        if (ownDissolve.Count > 0) report.AppendLine(OwnDissolveWarning(ownDissolve));
 
         // first placement: A at arm's length to the right, B to the left, both facing out (+z = into the portal)
         portalA.position = chest.position + root.transform.right * 0.9f; portalA.rotation = Quaternion.LookRotation(root.transform.right);
@@ -124,8 +135,14 @@ public static class PortalBuilder
         return report.ToString();
     }
 
-    // dissolve-capable copy of a body material (null = this slot can't be cut)
-    static Material PortalMatCopy(Material m, string matFolder, Dictionary<Material, Material> copies)
+    // Poiyomi has one Dissolve per material and the portal cut is it: the material's own dissolve effect is gone on the portal copy
+    public static string OwnDissolveWarning(IEnumerable<string> mats) =>
+        "WARNING these materials used Poiyomi's Dissolve for their own effect; the portal cut replaces it on the portal " +
+        "parts (Poiyomi has one Dissolve per material): " + string.Join(", ", mats.Distinct());
+
+    // dissolve-capable copy of a body material (null = this slot can't be cut); ownDissolve collects materials whose own
+    // Dissolve effect was on (it is replaced by the cut)
+    static Material PortalMatCopy(Material m, string matFolder, Dictionary<Material, Material> copies, List<string> ownDissolve = null)
     {
         if (!m) return null;
         if (copies.TryGetValue(m, out var c)) return c;
@@ -140,7 +157,11 @@ public static class PortalBuilder
             c = AssetDatabase.LoadAssetAtPath<Material>(path);
             KeepRenameSuffix(m, c);
             if (c.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)) PortalThry.Unlock(c);
-            if (c.HasProperty("_EnableDissolve") && c.HasProperty("_DissolveP2PWorldLocal")) Dissolve(c);
+            if (c.HasProperty("_EnableDissolve") && c.HasProperty("_DissolveP2PWorldLocal"))
+            {
+                if (ownDissolve != null && c.GetFloat("_EnableDissolve") > 0.5f) ownDissolve.Add(m.name);
+                Dissolve(c);
+            }
             else if (m.shader.name == "Unlit/Color" && (Shader.Find(".poiyomi/Old Versions/10.0/Poiyomi Pro") ?? Shader.Find(".poiyomi/Poiyomi Toon")) != null)
             {
                 // e.g. an upper lash on plain Unlit colour can't be cut -> Poiyomi with Shading off (looks the same)
@@ -207,7 +228,7 @@ public static class PortalBuilder
         var copyRoot = exits[0].Find("Copy");
         foreach (var e in exits) if (!e.Find($"Flip/{hips.name}")) throw new InvalidOperationException($"copied hips not found under {e.name}/Flip");
         EnsureFolder(matFolder);
-        var copies = new Dictionary<Material, Material>();
+        var copies = new Dictionary<Material, Material>(); var ownDissolve = new List<string>();
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         var taken = new HashSet<string>(copyRoot.Cast<Transform>().Select(t => t.name));
         var add = new List<(SkinnedMeshRenderer skin, Material[] mats)>();
@@ -217,7 +238,7 @@ public static class PortalBuilder
             if (names != null && !names.Contains(s.name)) continue;
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
             if (!taken.Add(s.name)) { report.AppendLine($"skip {s.name}: a copy with that name already exists"); continue; }
-            var mats = s.sharedMaterials.Select(m => PortalMatCopy(m, matFolder, copies)).ToArray();
+            var mats = s.sharedMaterials.Select(m => PortalMatCopy(m, matFolder, copies, ownDissolve)).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
             add.Add((s, mats));
         }
@@ -248,6 +269,7 @@ public static class PortalBuilder
             EditorUtility.SetDirty(s);
         }
         report.AppendLine($"added {add.Count} bodies on {exits.Count} exit(s): {string.Join(", ", add.Select(a => a.skin.name + (a.skin.gameObject.activeInHierarchy && a.skin.enabled ? "" : " (off)")))}; {newBones} new copied bones" + (unanchored.Count > 0 ? $"; NO ANCHOR for some bones of {string.Join(", ", unanchored)} (they stay at the portal)" : ""));
+        if (ownDissolve.Count > 0) report.AppendLine(OwnDissolveWarning(ownDissolve));
         report.AppendLine(PortalGuides.LinkFace(root));
         report.AppendLine(PortalSwaps.Apply(root, matFolder, swapFolder));
         AssetDatabase.SaveAssets();

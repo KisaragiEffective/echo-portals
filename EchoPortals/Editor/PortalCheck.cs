@@ -85,7 +85,7 @@ public static class PortalCheck
         sb.AppendLine($"portal bodies {wearer.Count}, clips {clips.Length}, animated curves on them {checkedCurves}");
         sb.AppendLine(missing.Count == 0 ? "OK: every toggle / material curve on a wearer body has a twin on the copy" : $"MISSING on the copy ({missing.Count}):");
         foreach (var kv in missing.OrderBy(k => k.Key)) sb.AppendLine($"  {kv.Key}  x{kv.Value}");
-        if (dissolveAnims.Count > 0) sb.AppendLine($"NOTE the avatar animates Poiyomi dissolve on portal bodies (moves the cut while it plays): {string.Join(", ", dissolveAnims)}");
+        if (dissolveAnims.Count > 0) sb.AppendLine($"CLASH ({dissolveAnims.Count}): the avatar's own animations drive Poiyomi Dissolve on portal bodies. The portal cut IS that Dissolve (one per material), so while one of these plays it moves or switches off the cut, and the side that comes out doesn't play it: {string.Join(", ", dissolveAnims)}");
         sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, non-Poiyomi/special {special}, POIYOMI WITHOUT CUT {uncut.Count}");
         foreach (var u in uncut) sb.AppendLine("  " + u);
 

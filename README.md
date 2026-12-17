@@ -54,7 +54,11 @@ and people in the instance see it too. Expect rough edges, and back up your proj
   Tested with the free Poiyomi Toon 10.0.29, Poiyomi Toon 9.3, and Poiyomi Pro 10 and 11.
   Parts on other shaders stay on your side of the portal and are hidden on the side that comes out.
 - A humanoid rig with Chest, Head and the index, middle and little finger bones mapped on both hands.
-- Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal.
+- Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal: the portal cut
+  *is* Poiyomi's Dissolve, and a material has only one. The install report and the check name those materials.
+- **d4rk Avatar Optimizer isn't supported yet.** It runs before Echo Portals at upload, merges meshes the portal has
+  to keep apart and rebuilds the animator. If it's set to optimize the avatar, the build stops and says so: untick
+  *Apply on Upload* on its component for that avatar. Other avatar optimizers haven't been tested.
 - **PC only.** VRChat doesn't allow Poiyomi or avatar cameras on Android / Quest.
 
 ## Install
@@ -67,7 +71,10 @@ and people in the instance see it too. Expect rough edges, and back up your proj
 3. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
 4. Choose **Tools > Echo Portals > Install on selected avatar**.
 5. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
-   off by default, also covered), any part that can't be cut, and the menu that was added.
+   off by default, also covered), any part that can't be cut, and the menu that was added. A WARNING line (also
+   shown when the install finishes) names materials whose own Dissolve effect the portal replaces. If no part can
+   be cut (for example the avatar uses lilToon, not Poiyomi), the installer stops, adds nothing to the avatar and
+   lists the shaders it found.
 
 Everything the installer creates goes into `Assets/EchoPortals/Generated/<avatar name>`. Before it changes anything
 it saves `install-record.json` there, so it can be removed again.
@@ -79,7 +86,7 @@ it saves `install-record.json` there, so it can be removed again.
 3. Every check line should say OK, and "POIYOMI WITHOUT CUT" should be 0. The check looks for:
    - menu toggles that don't reach the side that comes out;
    - materials a menu can show on a portal part without the cut;
-   - menu animations the portal would break;
+   - menu animations the portal would break ("CLASH" lines: the avatar's own Dissolve animations);
    - clothing a menu can show that isn't set up for the portal;
    - toggles that would fight over the copy.
 
@@ -88,6 +95,9 @@ it saves `install-record.json` there, so it can be removed again.
 Upload as usual from the VRChat SDK panel. If something would come out broken, the build stops with an error that
 starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens when:
 
+- d4rk Avatar Optimizer is set to optimize the avatar (see Requirements);
+- none of the avatar's meshes is a portal part any more, which happens after a prefab revert or re-importing the
+  avatar: remove Echo Portals from the avatar and install it again;
 - your Poiyomi version's dissolve code isn't recognised;
 - a menu swaps an uncut Poiyomi material onto a portal part (install again to convert it);
 - one of your own animations couldn't be pointed at the build copy;
