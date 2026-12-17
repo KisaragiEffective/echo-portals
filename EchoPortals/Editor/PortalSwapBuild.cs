@@ -12,33 +12,51 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // Poiyomi material on a portal body and the shader patch step stopped the build ("reinstall" never fixed those).
 // This step runs after VRCFury / NDMF built the controllers and before Thry locks the materials (100). For every portal
 // body it:
-//   - converts uncut Poiyomi materials in material-swap keys AND in the resting slots (a default-on toggle applies its
-//     swap to the renderer itself) into cut build copies in Assets/_PortalPatched/Swaps;
-//   - gives every copy body the matching swap (copy variant; the twin and clone bodies wear your cut material; slots
-//     that can't be cut are blanked there), unless the clip already swaps that copy slot (installer-converted).
-// The user's materials and clips are never edited: clips go through PortalBuildClips (build clones + rewire).
-// A swap that still can't be cut is left alone, and the shader patch step stops the build with the reason.
+//   - converts uncut Poiyomi materials in material-swap keys AND in the resting slots (a default-on toggle or VRCFury's
+//     Apply During Upload puts its material on the renderer itself) into cut build copies in Assets/_PortalPatched/Swaps;
+//   - keeps every copy body in step: resting slots and swap curves get the copy body's version of what the wearer wears
+//     (inverted copy variant; the twin and clone bodies wear your cut material; slots that can't be cut are blanked);
+//     a copy curve already in the clip (installer-converted Full Controllers) is kept only if it matches.
+// The user's materials and clips are never edited: clips go through PortalBuildClips (build clones + rewire), and
+// materials are copied in memory first (so Thry's duplicate-material bookkeeping never sees a copy of a locked original).
+// A swapped-in Poiyomi material that can't be cut stops the build here, with the reason; slots the installer already
+// couldn't cut stay as they were (uncut on you, blank on the copy), as before.
 public static class PortalSwapBuild
 {
     const string Folder = "Assets/_PortalPatched/Swaps";
-    const string LockedGuids = "AllLockedGUIDS";   // Thry: the materials sharing a locked shader (copied along with a copy)
+    const string LockedGuids = "AllLockedGUIDS";   // Thry: the materials sharing a locked shader
     static readonly Regex SlotRx = new Regex(@"^m_Materials\.Array\.data\[(\d+)\]$");
 
     // per build
     static readonly Dictionary<Material, Material> cuts = new Dictionary<Material, Material>();
     static readonly Dictionary<Material, Material> copyVariants = new Dictionary<Material, Material>();
+    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();   // cache file -> its source this build
     static readonly Dictionary<Material, string> why = new Dictionary<Material, string>();
     static readonly List<string> ownDissolve = new List<string>();
 
     // why a material couldn't be cut in the last build (for the shader patch step's error), or null
     public static string Why(Material m) => m != null && why.TryGetValue(m, out var w) ? w : null;
 
-    static bool NeedsCut(Material m) => m && !PortalShaderPatch.IsPortalMaterial(m) && PortalCheck.IsPoiyomi(m);
+    static bool Cut(Material m, out Material c) => (c = CutCopy(m)) != null;
+    static bool IsCut(Material m) => PortalShaderPatch.IsPortalMaterial(m);
+    static bool NeedsCut(Material m) => m && !IsCut(m) && PortalCheck.IsPoiyomi(m);
     static bool Locked(Material m) => m.shader && m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal);
+    static bool Inverted(Material m) => m.HasProperty("_SphericalDissolveInvert") && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
+    static bool Blank(Material m) => m && m.shader && m.shader.name.StartsWith("PortalLab/", StringComparison.Ordinal);
+
+    // does copy material c belong with wearer material w? (installer and PortalSwaps keep the file name for copy variants)
+    static bool Matches(Material w, Material c, bool wearerLike)
+    {
+        if (!w) return !c;
+        if (!c) return false;
+        if (wearerLike) return c == w || (!IsCut(w) && Blank(c));
+        if (IsCut(w)) return Inverted(w) ? c == w : IsCut(c) && Inverted(c) && c.name == w.name;
+        return Blank(c);
+    }
 
     public static string Apply(GameObject avatar)
     {
-        cuts.Clear(); copyVariants.Clear(); why.Clear(); ownDissolve.Clear();
+        cuts.Clear(); copyVariants.Clear(); pathOwner.Clear(); why.Clear(); ownDissolve.Clear();
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
@@ -55,45 +73,50 @@ public static class PortalSwapBuild
             .Select(t => t.GetComponent<SkinnedMeshRenderer>()).Where(r => r)
             .Select(r => (r, wearerLike: wearerLikeRoots.Any(w => r.transform.IsChildOf(w)))).ToList());
 
-        // what each copy slot wears for a given wearer material, from the installed resting state (keeps the installer's
-        // own copy variants); only where the wearer's resting material is already the cut one
+        // the installed pairs (wearer material -> copy material per copy slot), only where they still belong together, so
+        // swaps back to an installed material reuse the installer's own copy variant
         var rest = new Dictionary<(SkinnedMeshRenderer, int, Material), Material>();
         foreach (var s in wearer.Values)
         {
             var wm = s.sharedMaterials;
-            foreach (var (r, _) in copiesOf[s])
+            foreach (var (r, wl) in copiesOf[s])
             {
                 var cm = r.sharedMaterials;
                 for (int i = 0; i < Math.Min(wm.Length, cm.Length); i++)
-                    if (wm[i] && !NeedsCut(wm[i])) rest[(r, i, wm[i])] = cm[i];
+                    if (wm[i] && Matches(wm[i], cm[i], wl)) rest[(r, i, wm[i])] = cm[i];
             }
         }
         Material CopyFor(SkinnedMeshRenderer r, bool wearerLike, int slot, Material w)
         {
             if (!w) return w;
             if (rest.TryGetValue((r, slot, w), out var known)) return known;
-            if (wearerLike) return PortalCheck.IsPoiyomi(w) ? w : PortalBuilder.Nothing();
-            if (!PortalShaderPatch.IsPortalMaterial(w)) return PortalBuilder.Nothing();   // can't be cut: hidden on the copy
-            return w.GetFloat("_SphericalDissolveInvert") > 0.5f ? w : CopyVariant(w);
+            if (!IsCut(w)) return PortalBuilder.Nothing();   // can't be cut: hidden on every copy
+            if (wearerLike) return w;
+            return Inverted(w) ? w : CopyVariant(w);
         }
 
-        // 1. resting slots (a default-on VRCFury toggle has already put its swapped material on the renderer)
-        int restSlots = 0;
+        var failed = new List<string>();
+        // 1. resting slots: a default-on toggle / Apply During Upload may have put another material on the renderer
+        int restSlots = 0, copySlots = 0;
         foreach (var s in wearer.Values)
         {
             var mats = s.sharedMaterials; bool changed = false;
+            var exit1 = copiesOf[s].Where(x => !x.wearerLike).Select(x => x.r).FirstOrDefault();
             for (int i = 0; i < mats.Length; i++)
             {
-                if (!NeedsCut(mats[i])) continue;
-                var c = Cut(mats[i]);
-                if (!c) continue;
-                mats[i] = c; changed = true; restSlots++;
+                var wm = mats[i];
+                if (NeedsCut(wm))
+                {
+                    if (Cut(wm, out var c)) { mats[i] = wm = c; changed = true; restSlots++; }
+                    // the installer couldn't cut this slot either (blank on the copy): stays as it always was
+                    else if (exit1 && i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i])) continue;
+                    else { failed.Add($"'{wm.name}' on {P(s.transform)}, slot {i}, resting (a toggle that's on by default?): {Why(wm)}"); continue; }
+                }
                 foreach (var (r, wl) in copiesOf[s])
                 {
                     var cm = r.sharedMaterials;
-                    if (i >= cm.Length) continue;
-                    cm[i] = CopyFor(r, wl, i, c);
-                    r.sharedMaterials = cm;
+                    if (i >= cm.Length || Matches(wm, cm[i], wl)) continue;
+                    cm[i] = CopyFor(r, wl, i, wm); r.sharedMaterials = cm; copySlots++;
                 }
             }
             if (changed) s.sharedMaterials = mats;
@@ -105,7 +128,7 @@ public static class PortalSwapBuild
         foreach (var clip in PortalBuildClips.Clips(d))
         {
             var binds = AnimationUtility.GetObjectReferenceCurveBindings(clip);
-            var have = new HashSet<string>(binds.Select(b => b.path + "|" + b.propertyName));
+            var byKey = binds.GroupBy(b => b.path + "|" + b.propertyName).ToDictionary(g => g.Key, g => g.First());
             var writes = new List<(EditorCurveBinding b, ObjectReferenceKeyframe[] f)>();
             foreach (var b in binds)
             {
@@ -116,15 +139,23 @@ public static class PortalSwapBuild
                 bool changed = false;
                 var wear = frames.Select(k =>
                 {
-                    if (k.value is Material m && NeedsCut(m)) { var c = Cut(m); if (c) { changed = true; keys++; return new ObjectReferenceKeyframe { time = k.time, value = c }; } }
+                    if (!(k.value is Material m) || !NeedsCut(m)) return k;
+                    if (Cut(m, out var c)) { changed = true; keys++; return new ObjectReferenceKeyframe { time = k.time, value = c }; }
+                    failed.Add($"'{m.name}' on {b.path}, slot {slot}, clip '{clip.name}': {Why(m)}");
                     return k;
                 }).ToArray();
                 if (changed) writes.Add((b, wear));
                 foreach (var (r, wl) in copiesOf[s])
                 {
                     var cp = P(r.transform);
-                    if (have.Contains(cp + "|" + b.propertyName)) continue;   // the clip already swaps this copy slot
                     if (slot >= r.sharedMaterials.Length) continue;
+                    // a copy curve that's already there (installer-converted Full Controller) stays if it fits every key
+                    if (byKey.TryGetValue(cp + "|" + b.propertyName, out var have))
+                    {
+                        var hk = AnimationUtility.GetObjectReferenceCurve(clip, have);
+                        if (hk.Length == wear.Length && hk.Zip(wear, (h, w) => Mathf.Approximately(h.time, w.time) && Matches(w.value as Material, h.value as Material, wl)).All(x => x))
+                            continue;
+                    }
                     var cf = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = CopyFor(r, wl, slot, k.value as Material) }).ToArray();
                     writes.Add((EditorCurveBinding.PPtrCurve(cp, typeof(SkinnedMeshRenderer), b.propertyName), cf));
                     copyCurves++;
@@ -135,31 +166,28 @@ public static class PortalSwapBuild
             foreach (var (b, f) in writes) AnimationUtility.SetObjectReferenceCurve(target, b, f);
             clipsTouched++;
         }
+        // stop before Thry locks anything: a part that can't be cut would stay visible past the blue ring
+        if (failed.Count > 0)
+            throw new Exception("a menu puts a Poiyomi material the portal can't cut on a part that goes through the portal. Switch that " +
+                "material swap off, or use a Poiyomi material with Dissolve there (Toon 9.3, Toon 10, Pro 10 or 11); reinstalling Echo " +
+                "Portals won't change this. " + string.Join("; ", failed.Distinct().Take(6)) + (failed.Distinct().Count() > 6 ? $" (+{failed.Distinct().Count() - 6} more)" : ""));
         int rewired = PortalBuildClips.Rewire(d, map);
         AssetDatabase.SaveAssets();
         if (ownDissolve.Count > 0) Debug.LogWarning("[Portal] " + PortalBuilder.OwnDissolveWarning(ownDissolve));
-        var failed = why.Count == 0 ? "" : "; can't be cut: " + string.Join("; ", why.Select(kv => $"{kv.Key.name} ({kv.Value})"));
         return $"[Portal] swaps: {restSlots} resting slots + {keys} swap keys converted to cut materials ({cuts.Values.Count(c => c)} materials), " +
-               $"{copyCurves} copy swap curves in {clipsTouched} clips, {rewired} motions rewired{failed}";
+               $"{copySlots} copy slots + {copyCurves} copy swap curves set in {clipsTouched} clips, {rewired} motions rewired";
     }
 
     // cut build copy of an uncut Poiyomi material (null = can't be cut; the reason goes to why)
-    static Material Cut(Material m)
+    static Material CutCopy(Material m)
     {
         if (cuts.TryGetValue(m, out var c)) return c;
         c = null;
         try
         {
-            Folders();
-            var path = $"{Folder}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat";   // same file every build
-            c = PortalBuildClips.Reuse(m, path);
-            if (c.parent) c.parent = null;   // a material variant: flatten (Thry doesn't lock or unlock variants itself)
-            PortalBuilder.KeepRenameSuffix(m, c);   // the file name must not change Thry's renamed property names
+            c = Fresh(m, $"{Safe(m.name)} {PortalBuildClips.Key(m)}");
             if (Locked(c))
             {
-                // our copy carries the original's list of materials sharing its locked shader: clear it, so unlocking the
-                // copy never edits the original's tags or deletes the shader the original still uses
-                c.SetOverrideTag(LockedGuids, "");
                 PortalThry.Unlock(c);
                 if (Locked(c)) throw new Exception("Poiyomi couldn't unlock a copy of it");
             }
@@ -169,13 +197,12 @@ public static class PortalSwapBuild
             PortalBuilder.Dissolve(c);
             if (c.HasProperty("_SphericalDissolveInvert")) c.SetFloat("_SphericalDissolveInvert", 0);   // wearer side
             EditorUtility.SetDirty(c);
-            if (!PortalShaderPatch.IsPortalMaterial(c)) throw new Exception("the cut settings didn't stick");
+            if (!IsCut(c)) throw new Exception("the cut settings didn't stick");
         }
         catch (Exception e)
         {
             why[m] = e.Message;
-            if (c) AssetDatabase.DeleteAsset(AssetDatabase.GetAssetPath(c));
-            c = null;
+            c = null;   // a half-made cache file stays; the next build overwrites it
         }
         return cuts[m] = c;
     }
@@ -184,21 +211,44 @@ public static class PortalSwapBuild
     static Material CopyVariant(Material w)
     {
         if (copyVariants.TryGetValue(w, out var v) && v) return v;
-        Folders();
-        v = PortalBuildClips.Reuse(w, $"{Folder}/{Safe(w.name)} {PortalBuildClips.Key(w)} copy.mat");
-        if (v.parent) v.parent = null;
-        PortalBuilder.KeepRenameSuffix(w, v);
-        if (Locked(v)) { v.SetOverrideTag(LockedGuids, ""); PortalThry.Unlock(v); }
+        // same file name in a Copy folder, like the installer's copy variants (Matches() pairs them by name)
+        v = Fresh(w, Safe(w.name), Folder + "/Copy");
+        if (Locked(v)) PortalThry.Unlock(v);
         if (v.HasProperty("_SphericalDissolveInvert")) v.SetFloat("_SphericalDissolveInvert", 1);
         v.SetOverrideTag("VRCFallback", "Hidden");
         EditorUtility.SetDirty(v);
         return copyVariants[w] = v;
     }
 
-    static void Folders()
+    // asset copy of a material in the swap cache, prepared IN MEMORY before it touches the asset database: a variant is
+    // flattened (Thry skips variants) and Thry's shared-shader list is cleared (Thry's import hook would otherwise add the copy
+    // to the original's list, and unlocking the copy would edit the original). Same file every build; two different
+    // sources with one name in one build get their own files.
+    static Material Fresh(Material src, string fileName, string folder = Folder)
     {
         if (!AssetDatabase.IsValidFolder("Assets/_PortalPatched")) AssetDatabase.CreateFolder("Assets", "_PortalPatched");
         if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets/_PortalPatched", "Swaps");
+        if (!AssetDatabase.IsValidFolder(Folder + "/Copy")) AssetDatabase.CreateFolder(Folder, "Copy");
+        var path = $"{folder}/{fileName}.mat";
+        for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
+        pathOwner[path] = src;
+        var tmp = UnityEngine.Object.Instantiate(src);
+        if (tmp.parent) tmp.parent = null;
+        tmp.SetOverrideTag(LockedGuids, "");
+        PortalBuilder.KeepRenameSuffix(src, tmp);   // the file name must not change Thry's renamed property names
+        var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
+        if (existing)
+        {
+            var keep = existing.name;
+            EditorUtility.CopySerialized(tmp, existing);
+            existing.name = keep;
+            UnityEngine.Object.DestroyImmediate(tmp);
+            EditorUtility.SetDirty(existing);
+            return existing;
+        }
+        tmp.name = System.IO.Path.GetFileNameWithoutExtension(path);
+        AssetDatabase.CreateAsset(tmp, path);
+        return tmp;
     }
 
     static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));

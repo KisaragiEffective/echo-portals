@@ -144,7 +144,13 @@ public static class PortalBuildClips
         foreach (var n in m.GetPropertyNames(MaterialPropertyType.Float).OrderBy(n => n)) sb.Append('|').Append(n).Append('=').Append(m.GetFloat(n).ToString("R"));
         foreach (var n in m.GetPropertyNames(MaterialPropertyType.Int).OrderBy(n => n)) sb.Append('|').Append(n).Append('=').Append(m.GetInteger(n));
         foreach (var n in m.GetPropertyNames(MaterialPropertyType.Vector).OrderBy(n => n)) sb.Append('|').Append(n).Append('=').Append(m.GetVector(n).ToString("R"));
-        foreach (var n in m.GetPropertyNames(MaterialPropertyType.Texture).OrderBy(n => n)) { var t = m.GetTexture(n); sb.Append('|').Append(n).Append('=').Append(t ? t.name : "-"); }
+        // textures by asset GUID where they have one (two textures can share a name), with their tiling and offset
+        foreach (var n in m.GetPropertyNames(MaterialPropertyType.Texture).OrderBy(n => n))
+        {
+            var t = m.GetTexture(n);
+            var id = t ? (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out string tg, out long tl) && !string.IsNullOrEmpty(tg) ? tg + ":" + tl : t.name) : "-";
+            sb.Append('|').Append(n).Append('=').Append(id).Append('@').Append(m.GetTextureScale(n).ToString("R")).Append(m.GetTextureOffset(n).ToString("R"));
+        }
         var tags = new SerializedObject(m).FindProperty("stringTagMap");
         if (tags != null)
             for (int i = 0; i < tags.arraySize; i++)

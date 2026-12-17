@@ -283,7 +283,10 @@ public static class PortalBuilder
     public static void KeepRenameSuffix(Material src, Material dst)
     {
         if (!src || !dst) return;
-        var suffix = src.GetTag("thry_rename_suffix", false, src.name);
+        // a locked source: its renamed properties were made with the suffix Thry recorded at lock time (the material may have
+        // been renamed since); unlocking a copy restores them with that one, so relocking must use it too
+        var locked = src.shader && src.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal) ? src.GetTag("thry_locked_rename_suffix", false, "") : "";
+        var suffix = !string.IsNullOrEmpty(locked) ? locked : src.GetTag("thry_rename_suffix", false, src.name);
         if (dst.GetTag("thry_rename_suffix", false, dst.name) != suffix) { dst.SetOverrideTag("thry_rename_suffix", suffix); EditorUtility.SetDirty(dst); }
     }
 
