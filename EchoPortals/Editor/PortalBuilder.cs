@@ -19,6 +19,13 @@ public static class PortalBuilder
     public const float RingRadius = 0.3f;   // PortalRing mesh radius; the cut stops here
 
     // a portal's cut frame: directly under the portal, or under its Size wrapper (PortalSize)
+    // active in the avatar's own hierarchy, whatever the avatar root itself is (an inactive avatar still gets enabled copies)
+    public static bool ActiveUnder(Transform t, Transform root)
+    {
+        for (; t && t != root; t = t.parent) if (!t.gameObject.activeSelf) return false;
+        return true;
+    }
+
     public static Transform Frame(Transform portal) =>
         portal.Find("FrameA") ?? portal.Find("FrameB") ?? portal.Find("Size/FrameA") ?? portal.Find("Size/FrameB");
 
@@ -97,7 +104,7 @@ public static class PortalBuilder
             var c = cgo.AddComponent<SkinnedMeshRenderer>();
             EditorUtility.CopySerialized(s, c);
             c.sharedMesh = s.sharedMesh;
-            c.enabled = s.enabled && (!s.transform.parent || s.transform.parent.gameObject.activeInHierarchy);
+            c.enabled = s.enabled && ActiveUnder(s.transform.parent, root.transform);
             c.bones = s.bones.Select(b => { if (!b) return flip; int made = 0; var x = CopyBone(b, root.transform, hips, map[hips], map, ref made); extraBones += made; return x ? x : flip; }).ToArray();   // separate armatures too
             for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
             Setup(c, mats.Select((m, i) => m ? CopyVariant(m) : Nothing()).ToArray(), frameB, map[hips]);
@@ -229,7 +236,7 @@ public static class PortalBuilder
                 var c = cgo.AddComponent<SkinnedMeshRenderer>();
                 EditorUtility.CopySerialized(s, c);
                 c.sharedMesh = s.sharedMesh;
-                c.enabled = s.enabled && (!s.transform.parent || s.transform.parent.gameObject.activeInHierarchy);
+                c.enabled = s.enabled && ActiveUnder(s.transform.parent, root.transform);
                 c.bones = bones;
                 for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
                 Setup(c, mats.Select(m => m ? CopyVariant(m) : Nothing()).ToArray(), frameB, hipsCopy);

@@ -24,13 +24,6 @@ public static class PortalFull
     public const string Param = "EchoPortals/InB";
     public const string Tag = "EchoPortalsBody";
 
-    // active in the avatar's own hierarchy, whatever the avatar root itself is (an inactive avatar still gets its twin on)
-    static bool ActiveUnder(Transform t, Transform root)
-    {
-        for (; t && t != root; t = t.parent) if (!t.gameObject.activeSelf) return false;
-        return true;
-    }
-
     public static bool Installed(Transform rig) => rig && rig.Find("Twin") && rig.Find("PortalA/Rev");
 
     public static string Add(GameObject root, string clipFolder, string matFolder, string swapFolder, string menu = "Portal")
@@ -89,7 +82,7 @@ public static class PortalFull
             var s = go.AddComponent<SkinnedMeshRenderer>();
             EditorUtility.CopySerialized(w, s);
             s.sharedMesh = w.sharedMesh; s.bones = w.bones;
-            s.enabled = w.enabled && ActiveUnder(w.transform.parent, root.transform);
+            s.enabled = w.enabled && PortalBuilder.ActiveUnder(w.transform.parent, root.transform);
             // slots the portal can't cut (no Poiyomi) never hide on you, so on the twin they'd draw twice: blank them
             s.sharedMaterials = w.sharedMaterials.Select(m => m && PortalCheck.IsPoiyomi(m) ? m : PortalBuilder.Nothing()).ToArray();
             for (int i = 0; i < w.sharedMesh.blendShapeCount; i++) s.SetBlendShapeWeight(i, w.GetBlendShapeWeight(i));
