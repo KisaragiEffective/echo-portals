@@ -10,7 +10,7 @@ using VRC.SDK3.Avatars.Components;
 // controllers) in <work>/install-record.json, so Remove puts the avatar back exactly as it was.
 public static class PortalInstaller
 {
-    public const string WorkRoot = "Assets/EchoPortals/Generated";
+    public const string WorkRoot = PortalPaths.Generated;
 
     [Serializable] class SkinRecord { public string path; public string[] mats; public string rootBone; public string probe; public bool offscreen; public Vector3 boundsCenter, boundsSize; }
     [Serializable] class ControllerRecord { public string path; public int component; public int slot; public string controller; }
