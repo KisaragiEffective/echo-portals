@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.0, the SPS release.** Still an early prototype. It works in game on the test avatars, SPS included,
+**Status: v0.2.1-beta.1, a pre-release of 0.2.1** (fixes on top of v0.2.0, the SPS release). Still an early prototype. It works in game on the test avatars, SPS included,
 and people in the instance see it too. Expect rough edges, and back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](docs/rings.png)
