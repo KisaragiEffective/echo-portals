@@ -35,6 +35,7 @@ public class PortalPlanner : EditorWindow
         public int constraints, contacts, skins, slots, tris;
         public int portalSkins, portalSlots, portalTris, perCopyConstraints;
         public bool sps;
+        public int fullContacts;   // the way back on THIS avatar: the orange sensor + a probe on each probed bone it has
         // the last test or upload build of this avatar (EditorPrefs, written by PortalBuildBounds)
         public bool built; public int builtConstraints, builtContacts, builtCopies; public bool builtFull; public int builtFullContacts; public string builtAt;
     }
@@ -58,6 +59,7 @@ public class PortalPlanner : EditorWindow
         n.tris = renderers.Sum(r => Tris(r is SkinnedMeshRenderer s ? s.sharedMesh : r.GetComponent<MeshFilter>() ? r.GetComponent<MeshFilter>().sharedMesh : null));
         n.constraints = root.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length + root.GetComponentsInChildren<UnityEngine.Animations.IConstraint>(true).Length;
         n.contacts = root.GetComponentsInChildren<ContactBase>(true).Length;
+        n.fullContacts = PortalFull.ContactsFor(root);
         n.sps = root.GetComponentsInChildren<MonoBehaviour>(true).Any(m => m && (m.GetType().Name == "VRCFuryHapticSocket" || m.GetType().Name == "VRCFuryHapticPlug"));
         if (!n.rig) return n;
         n.exits = PortalExits.All(n.rig).Count;
@@ -95,8 +97,8 @@ public class PortalPlanner : EditorWindow
             // full portaling = orange sensor + body probes (up to 13, fewer when bones are missing). SPS goes through orange exit 1 only, so extra exits add no contacts;
             // with a build on record start from its real count (SPS copies are only made at build)
             contacts = n.built
-                ? n.builtContacts + ((full ? PortalFull.Contacts : 0) - (n.builtFull ? n.builtFullContacts : 0))
-                : n.contacts + (full ? PortalFull.Contacts : 0) - (n.full ? 1 : 0),   // in the scene only the sensor exists; the body probes come at build
+                ? n.builtContacts + ((full ? n.fullContacts : 0) - (n.builtFull ? n.builtFullContacts : 0))
+                : n.contacts + (full ? n.fullContacts : 0) - (n.full ? 1 : 0),   // in the scene only the sensor exists; the body probes come at build
             skins = n.skins + (dCopies + dTwin) * n.portalSkins,
             slots = n.slots + (dCopies + dTwin) * n.portalSlots,
             tris = n.tris + (dCopies + dTwin) * n.portalTris,
@@ -168,7 +170,7 @@ public class PortalPlanner : EditorWindow
         clone = EditorGUILayout.ToggleLeft(new GUIContent("Clone with its own portals", "A live copy of you standing where you put it, cut by its own blue ring."), clone);
         EditorGUILayout.LabelField("The clone: 2 body copies (the clone itself + what comes out of its orange ring).", EditorStyles.wordWrappedMiniLabel);
         full = EditorGUILayout.ToggleLeft(new GUIContent("Full portaling (the way back)", "Push into ORANGE and come out of BLUE too."), full);
-        EditorGUILayout.LabelField($"The way back: 1 body copy (what comes out of blue) + your meshes once more (cut at orange, no constraints) + {PortalFull.Contacts} contacts. " +
+        EditorGUILayout.LabelField($"The way back: 1 body copy (what comes out of blue) + your meshes once more (cut at orange, no constraints) + {now.fullContacts} contacts. " +
             "One ring at a time: while something of yours is in orange, blue doesn't cut you. It works for you, not for the clone (that would be 2 more body copies).", EditorStyles.wordWrappedMiniLabel);
 
         var c = Plan(now, exits, clone, full);

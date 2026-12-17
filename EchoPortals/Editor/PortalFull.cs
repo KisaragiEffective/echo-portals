@@ -176,6 +176,11 @@ public static class PortalFull
     };
     static readonly HashSet<HumanBodyBones> Tips = new HashSet<HumanBodyBones> { HumanBodyBones.LeftMiddleDistal, HumanBodyBones.RightMiddleDistal, HumanBodyBones.LeftToes, HumanBodyBones.RightToes };
     public static int Contacts => Probed.Length + 1;   // probes + the orange sensor
+    public static int ContactsFor(GameObject avatar)
+    {
+        var anim = avatar.GetComponent<Animator>();
+        return anim && anim.isHuman ? Probed.Count(b => anim.GetBoneTransform(b)) + 1 : Contacts;
+    }
 
     public static int AddProbes(GameObject avatar)
     {
