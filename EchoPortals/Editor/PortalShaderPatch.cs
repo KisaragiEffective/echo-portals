@@ -17,7 +17,7 @@ public static class PortalShaderPatch
 {
     public const string Marker = "// EchoPortals ring";
     const string MatFolder = "Assets/_PortalPatched";
-    const int Version = 4;   // bump when the inserted code changes (2: dither guard, 3: animatable ring size, 4: hide switch)
+    const int Version = 5;   // bump when the inserted code changes (2: dither guard, 3: animatable ring size, 4: hide switch, 5: discard cut pixels)
     // Size slider: the baked radius is multiplied by lerp(PortalSize.Min, PortalSize.Max, _PortalRingSize); the property is
     // added to the patched shader (default 0 = smallest; the menu slider's default puts it at 1x)
     public const string SizeProp = "_PortalRingSize";
@@ -33,6 +33,13 @@ public static class PortalShaderPatch
     // (seen on a fishnet bodysuit). Guard: dithering leaves (near-)zero alpha alone.
     static readonly Regex Dither = new Regex(@"(?m)^([ \t]*)(poiFragData\.alpha = saturate\(poiFragData\.alpha - \(dither \* \(1 - poiFragData\.alpha\) \* [^;\n]+\)\);)");
     public const string DitherMarker = "// EchoPortals dither";
+
+    // Poiyomi Pro / Toon 10 and 11: a cut pixel only gets alpha 0. Cutout and fade materials then drop it in every pass, but
+    // shaders whose light (ForwardAdd) pass blends One One with no alpha clip - the Grab Pass shader on eyes/mouth - still
+    // add each pixel light's colour over it: the cut-away eyes floated, lit, in worlds with pixel lights. Fix: discard a
+    // pixel the dissolve fully hides, in every pass.
+    static readonly Regex DissolveApply = new Regex(@"(?m)^([ \t]*)(poiFragData\.alpha = lerp\(poiFragData\.alpha, dissolveToTexture\.a, dissolveAlpha \* DISSOLVE_BLEND_MAX\);|poiFragData\.alpha \*= targetAlpha;)[ \t]*\r?$");
+    public const string DiscardMarker = "// EchoPortals discard";
 
     public static bool IsPortalMaterial(Material m) =>
         m && m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
@@ -81,6 +88,9 @@ public static class PortalShaderPatch
         outText = Regex.Replace(outText, @"(?m)^([ \t]*)(CGPROGRAM|HLSLPROGRAM)[ \t]*\r?$", mm => mm.Value.TrimEnd('\r') + "\n" + mm.Groups[1].Value + "float " + SizeProp + "; float " + HideProp + ";");
         int dithers = 0;
         outText = Dither.Replace(outText, mm => { dithers++; return mm.Groups[1].Value + "if (poiFragData.alpha > 0.001) " + mm.Groups[2].Value + " " + DitherMarker; });
+        int discards = 0;
+        outText = DissolveApply.Replace(outText, mm => { discards++; return mm.Value.TrimEnd('\r') + " if (dissolveAlpha > 0.999 && poiFragData.alpha < 0.001) discard; " + DiscardMarker; });
+        if (Gradient.IsMatch(src) && discards == 0) Debug.LogWarning($"[Portal] {m.name}: no dissolve-alpha line found to guard - under pixel lights a cut part may still glow on shaders without alpha clipping");
         int ditherCalls = Regex.Matches(src, @"dither = calcDither\(").Count;
         if (ditherCalls != dithers) Debug.LogWarning($"[Portal] {m.name}: {ditherCalls} dithering blocks but {dithers} guarded - a fully cut part may show a faint dithered ghost");
         sites = n;
