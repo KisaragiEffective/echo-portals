@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.2-beta.1** adds installation through ALCOM and VCC. Still an early prototype. It works in game on the test avatars, SPS included,
+**Status: v0.2.2-beta.2** adds installation through ALCOM and VCC. Still an early prototype. It works in game on the test avatars, SPS included,
 and people in the instance see it too. Expect rough edges, and back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
