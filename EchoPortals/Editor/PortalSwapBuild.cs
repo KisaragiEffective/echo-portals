@@ -49,7 +49,9 @@ public static class PortalSwapBuild
     {
         if (!w) return !c;
         if (!c) return false;
-        if (wearerLike) return c == w || (!IsCut(w) && Blank(c));
+        // VRCFury hands each renderer its own same-named build clone of a material, so wearer-like bodies match by name too
+        if (wearerLike) return c == w || (!IsCut(w) && Blank(c))
+                               || (c.name == w.name && IsCut(c) == IsCut(w) && (!IsCut(w) || Inverted(c) == Inverted(w)));
         if (IsCut(w)) return Inverted(w) ? c == w : IsCut(c) && Inverted(c) && c.name == w.name;
         return Blank(c);
     }
@@ -96,6 +98,7 @@ public static class PortalSwapBuild
         }
 
         var failed = new List<string>();
+        var synced = new List<string>();
         // 1. resting slots: a default-on toggle / Apply During Upload may have put another material on the renderer
         int restSlots = 0, copySlots = 0;
         foreach (var s in wearer.Values)
@@ -116,7 +119,9 @@ public static class PortalSwapBuild
                 {
                     var cm = r.sharedMaterials;
                     if (i >= cm.Length || Matches(wm, cm[i], wl)) continue;
+                    var was = cm[i];
                     cm[i] = CopyFor(r, wl, i, wm); r.sharedMaterials = cm; copySlots++;
+                    if (synced.Count < 12) synced.Add($"{P(r.transform)}[{i}] {Name(was)} -> {Name(cm[i])} (you: {Name(wm)})");
                 }
             }
             if (changed) s.sharedMaterials = mats;
@@ -175,8 +180,11 @@ public static class PortalSwapBuild
         AssetDatabase.SaveAssets();
         if (ownDissolve.Count > 0) Debug.LogWarning("[Portal] " + PortalBuilder.OwnDissolveWarning(ownDissolve));
         return $"[Portal] swaps: {restSlots} resting slots + {keys} swap keys converted to cut materials ({cuts.Values.Count(c => c)} materials), " +
-               $"{copySlots} copy slots + {copyCurves} copy swap curves set in {clipsTouched} clips, {rewired} motions rewired";
+               $"{copySlots} copy slots + {copyCurves} copy swap curves set in {clipsTouched} clips, {rewired} motions rewired" +
+               (synced.Count > 0 ? "\n  copy slots set: " + string.Join("\n  ", synced) : "");
     }
+
+    static string Name(Material m) => m ? $"{m.name}#{m.GetInstanceID()}{(IsCut(m) ? (Inverted(m) ? " cut-inv" : " cut") : "")}" : "null";
 
     // cut build copy of an uncut Poiyomi material (null = can't be cut; the reason goes to why)
     static Material CutCopy(Material m)
