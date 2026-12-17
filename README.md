@@ -4,8 +4,8 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: early prototype, first code release.** It works in game on the test avatars, and people in the instance
-see it too. Expect rough edges, and back up your project before you install.
+**Status: v0.2.0, the SPS release.** Still an early prototype. It works in game on the test avatars, SPS included,
+and people in the instance see it too. Expect rough edges, and back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](docs/rings.png)
 
@@ -34,9 +34,16 @@ see it too. Expect rough edges, and back up your project before you install.
   of every orange ring. Each extra exit has its own *Exit* toggle (off by default) and *Place* toggle.
 - **A clone with its own portals** (*Tools > Echo Portals > Add a clone with its own portals*): a copy of you that
   stands where you put it and does what you do, with its own blue and orange ring.
+- **Full portaling, the way back too** (*Tools > Echo Portals > Add full portaling (the way back too)*): with the
+  *Full portaling* toggle on, push a hand, your head or your whole body into the orange ring and it comes out of the
+  blue one. One ring works at a time: while you're in the orange ring, it wins. Only on you, not on the clone.
+- **Planner** (*Tools > Echo Portals > Planner (what fits, what it costs)*): shows what your avatar has now (orange
+  exits, clone, full portaling), what each would cost in constraints, contacts and body copies against VRChat's
+  limits, and why something doesn't fit. Plan a different setup there and apply it: it removes and adds the parts
+  for you, after asking before it deletes anything.
 - **Menu:** Portal On, Place A, Place B, Reach, Size, Swap direction, Upright (keep the rings standing straight), Window,
   Arrows (show or hide the in/out arrows), Clone view; Exit 2..4 and Place B2..B4 if added; Clone 1 (Clone on, Place
-  clone, Place its blue, Place its orange) if added.
+  clone, Place its blue, Place its orange) if added; Full portaling if added.
 
 ## Requirements
 
@@ -119,9 +126,10 @@ times while it's on. Clone view draws it once more while your head is through.
 
 Every extra orange exit is one more full body copy, and the clone is two. Each copy needs one constraint per bone
 that can move (about 330 on the test avatar). VRChat allows 2,000 constraints per avatar, so the installer allows
-5 body copies in all (the first orange ring and each extra exit are one, the clone is two), for example 3 orange
-rings and the clone: 1,821 on the test avatar. If a build would still go over VRChat's constraint or contact limit,
-it stops with a `[Portal]` error. Extra exits and the clone cost nothing at runtime while they're switched off.
+5 body copies in all (the first orange ring and each extra exit are one, the clone is two, full portaling is one),
+for example 3 orange rings and the clone: 1,821 on the test avatar. The Planner shows these numbers for your own
+avatar before you add anything. If a build would still go over VRChat's constraint or contact limit, it stops with
+a `[Portal]` error. Extra exits, the clone and full portaling cost nothing at runtime while they're switched off.
 
 ## Known limits
 
@@ -138,9 +146,13 @@ it stops with a `[Portal]` error. Extra exits and the clone cost nothing at runt
   they're clutter.
 - Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
   cut can't know how a part got there. Don't aim the blue ring at yourself from across the room.
+- On the clone, eyes, lashes and mouth parts can still float in place when the clone's head goes through its own blue
+  ring. This happens with face parts drawn by special eye shaders rather than plain Poiyomi. A fix is planned for the
+  next release.
 
 ## Coming next
 
+- The clone's face going through its blue ring cleanly.
 - Throwing portals instead of placing them.
 - Lighter on performance.
 
