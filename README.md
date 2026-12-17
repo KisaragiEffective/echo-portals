@@ -7,7 +7,7 @@
 **Status: v0.2.2-beta.1** adds installation through ALCOM and VCC. Still an early prototype. It works in game on the test avatars, SPS included,
 and people in the instance see it too. Expect rough edges, and back up your project before you install.
 
-![The two rings with their in/out arrows and level gauges](docs/rings.png)
+![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
 
 ## What it does
 
@@ -211,5 +211,5 @@ but they still count toward the performance rank.
 
 ## License
 
-[MIT](LICENSE). Uses [VRCFury](https://vrcfury.com) and works with [Poiyomi](https://www.poiyomi.com) shaders, both
+[MIT](https://github.com/NexRushVr/echo-portals/blob/main/LICENSE). Uses [VRCFury](https://vrcfury.com) and works with [Poiyomi](https://www.poiyomi.com) shaders, both
 by their own authors.
