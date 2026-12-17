@@ -1,0 +1,4 @@
+// Echo Portals - ring cut for lilToon.
+[HideInInspector] _PortalRingSize ("Ring slider", Range(0,1)) = 0
+        [HideInInspector] _PortalHide ("Hide body", Float) = 0
+        [HideInInspector] _PortalCopy ("Exit side", Float) = 0

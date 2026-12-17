@@ -27,6 +27,7 @@ public static class PortalMirror
 
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         var clips = PortalBuildClips.Clips(d);
+        var privateCurve = PortalShaders.PrivateCurves(clips);
         var map = PortalBuildClips.MapFor(avatar);
         int added = 0, clipsTouched = 0;
         foreach (var clip in clips)
@@ -42,7 +43,7 @@ public static class PortalMirror
             {
                 if (byPath.TryGetValue(b.path, out var s))
                 {
-                    bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && !PortalShaders.OwnsCurve(s, b.propertyName);
+                    bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && !privateCurve(s, b);
                     bool onOff = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled";
                     if (!mat && !onOff) continue;
                     var curve = AnimationUtility.GetEditorCurve(clip, b);

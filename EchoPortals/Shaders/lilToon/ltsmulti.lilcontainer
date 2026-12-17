@@ -1,0 +1,15 @@
+// Echo Portals - ring cut for lilToon.
+Shader "*LIL_SHADER_NAME*Multi" {
+    Properties {
+        lilProperties "Default"
+        lilProperties "DefaultOpaque"
+        lilProperties "lilCustomShaderProperties.lilblock"
+    }
+    HLSLINCLUDE
+        #define LIL_CUSTOM_PROPERTIES float _PortalRingSize; float _PortalHide; float _PortalCopy;
+    ENDHLSL
+    lilSubShaderInsert "lilCustomShaderInsert.lilblock"
+    lilSubShaderTags { "Queue" = "Geometry" "RenderType" = "Opaque" }
+    lilSubShaderBRP "DefaultMulti"
+    CustomEditor "*LIL_EDITOR_NAME*"
+}

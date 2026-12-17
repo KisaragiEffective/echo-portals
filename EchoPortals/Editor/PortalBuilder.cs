@@ -9,7 +9,7 @@ using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Dynamics.Constraint.Components;
 
 // Portal rig. Whatever part of the wearer passes portal A's plane is cut away and shown on a live copy
-// at portal B. The cut is Poiyomi's point-to-point dissolve in LOCAL space, which follows a skinned renderer's root bone:
+// at portal B. The cut runs in LOCAL space, which follows a skinned renderer's root bone:
 // each body's root bone is a frame D metres behind its portal, so one material set serves the wearer and the copy and
 // ordinary renderers (root bone near the hips) never reach the cut plane at local z = D.
 public static class PortalBuilder
@@ -55,6 +55,7 @@ public static class PortalBuilder
             // copies are found by name (mirror, check, swaps): a second skin with the same name stays a normal, uncut skin
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
             if (!names.Add(s.name)) { report.AppendLine($"skip {AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin is already called '{s.name}'"); continue; }
+            ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(PortalMat).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
             var odd = s.sharedMaterials.Where(m => m && !copies[m]).ToArray();
@@ -67,7 +68,7 @@ public static class PortalBuilder
             var shaders = skins.SelectMany(s => s.sharedMaterials).Where(m => m).Distinct()
                 .GroupBy(m => m.shader ? m.shader.name : "(no shader)").Select(g => $"{g.Key} ({g.Count()})");
             throw new InvalidOperationException("None of this avatar's meshes can be cut, so Echo Portals wasn't installed. The portal " +
-                $"cut needs {PortalShaders.Names} (Toon 9.3, free Toon 10, Pro 10 or 11) on the parts that should go through.\n" +
+                $"cut needs {PortalShaders.Names} on the parts that should go through.\n" +
                 $"Shaders on this avatar's meshes: {string.Join(", ", shaders)}\n" + report.ToString().Trim());
         }
 
@@ -140,12 +141,21 @@ public static class PortalBuilder
     public static void KeepRenameSuffix(Material src, Material dst) => PortalPoiyomi.KeepRenameSuffix(src, dst);
     public static void Dissolve(Material c) => PortalPoiyomi.Dissolve(c);
 
+    static void ReportUnsupported(StringBuilder report, SkinnedMeshRenderer skin)
+    {
+        var variants = skin.sharedMaterials.Where(PortalShaders.LilToon.Unsupported)
+            .Select(m => m.shader.name).Distinct().ToArray();
+        if (variants.Length > 0)
+            report.AppendLine($"WARNING {skin.name}: these lilToon variants can't be cut yet: {string.Join(", ", variants)}");
+    }
+
     // Cut copy of a body material (null = this slot can't be cut).
     static Material PortalMatCopy(Material m, string matFolder, Dictionary<Material, Material> copies, List<string> ownDissolve = null)
     {
         if (!m) return null;
         if (copies.TryGetValue(m, out var c)) return c;
         c = null;
+        if (PortalShaders.LilToon.Unsupported(m)) return copies[m] = null;
         string path = AssetDatabase.GenerateUniqueAssetPath($"{matFolder}/{Safe(m.name)}.mat");
         var backend = PortalShaders.ForInstall(m);
         var src = AssetDatabase.GetAssetPath(m);
@@ -222,6 +232,7 @@ public static class PortalBuilder
             if (names != null && !names.Contains(s.name)) continue;
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
             if (!taken.Add(s.name)) { report.AppendLine($"skip {s.name}: a copy with that name already exists"); continue; }
+            ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(m => PortalMatCopy(m, matFolder, copies, ownDissolve)).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
             add.Add((s, mats));

@@ -20,6 +20,7 @@ public static class PortalSwaps
     {
         Folder = swapFolder; MatFolder = matFolder + "/Swap";
         var log = new System.Text.StringBuilder();
+        var unsupported = new HashSet<string>();
         var rig = root.transform.Find(PortalBuilder.RigName);
         var copyRoots = PortalExits.Copies(rig);
         // bodies that wear YOUR materials (cut like you): the twin and each clone body; every other copy wears copy variants
@@ -54,6 +55,9 @@ public static class PortalSwaps
                     {
                         var skin = wearer[b.path];
                         var frames = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                        foreach (var k in frames)
+                            if (k.value is Material m && PortalShaders.LilToon.Unsupported(m) && unsupported.Add(m.shader.name))
+                                log.AppendLine($"WARNING {skin.name}: lilToon variant {m.shader.name} in a swap can't be cut yet");
                         var wear = frames.Select(k => new ObjectReferenceKeyframe { time = k.time, value = Wearer(k.value as Material) ?? k.value }).ToArray();
                         AnimationUtility.SetObjectReferenceCurve(clip, b, wear);
                         keys += wear.Length;
@@ -91,7 +95,7 @@ public static class PortalSwaps
     static readonly Dictionary<Material, Material> wearerMats = new Dictionary<Material, Material>();
     static Material Wearer(Material m)
     {
-        if (!m) return null;
+        if (!m || PortalShaders.LilToon.Unsupported(m)) return null;
         var src = AssetDatabase.GetAssetPath(m);
         if (PortalShaders.Cut(m) != null) return m;
         if (wearerMats.TryGetValue(m, out var c) && (c || ReferenceEquals(c, null))) return c;   // a destroyed cache entry is re-made

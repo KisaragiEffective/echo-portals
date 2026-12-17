@@ -46,7 +46,8 @@ internal interface IPortalShaderBackend
 internal static class PortalShaders
 {
     internal static readonly PortalPoiyomi Poiyomi = new PortalPoiyomi();
-    static readonly IPortalShaderBackend[] Backends = { Poiyomi };
+    internal static readonly PortalLilToon LilToon = new PortalLilToon();
+    static readonly IPortalShaderBackend[] Backends = { Poiyomi, LilToon };
 
     // Locked or patched shaders can lose their family name. Check every cut marker first.
     public static IPortalShaderBackend For(Material m) => Cut(m) ?? Named(m);
@@ -55,7 +56,8 @@ internal static class PortalShaders
     {
         if (!m) return null;
         foreach (var backend in Backends) if (backend.IsCut(m)) return backend;
-        return null;
+        // An exit is also a converted material for patching, swap matching and validation.
+        return LilToon.Inverted(m) ? LilToon : null;
     }
 
     // Keep name-only filters (e.g. clone and twin slots) distinct from marker detection.
@@ -89,23 +91,53 @@ internal static class PortalShaders
         return true;
     }
 
-    // A material curve is renderer-wide. Keep the old exclusion even on a currently blank body.
-    public static bool OwnsCurve(Renderer renderer, string property)
+    // Size and Hide are Echo animations shared by the two sides. Copy is private to each material.
+    public static bool SharedControl(string property) =>
+        property == "material." + PortalShaderPatch.SizeProp || property == "material." + PortalShaderPatch.HideProp;
+
+    // Only scan swap keys when a Dissolve curve could belong to lilToon. A renderer can
+    // start entirely on Poiyomi and switch to lilToon in a different clip.
+    public static Func<Renderer, EditorCurveBinding, bool> PrivateCurves(AnimationClip[] clips)
     {
-        if (Backends.Length == 1) return Backends[0].OwnsCurve(property);
-        bool known = false;
-        foreach (var m in renderer.sharedMaterials)
+        var swaps = new Lazy<ILookup<string, Material>>(() =>
+            (from clip in clips
+             from b in AnimationUtility.GetObjectReferenceCurveBindings(clip)
+             where b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)
+             from key in AnimationUtility.GetObjectReferenceCurve(clip, b)
+             let m = key.value as Material
+             where LilToon.Recognizes(m)
+             select (b.path, m)).ToLookup(x => x.path, x => x.m));
+
+        return (renderer, binding) =>
         {
-            var backend = For(m);
-            if (backend == null) continue;
-            known = true;
-            if (backend.OwnsCurve(property)) return true;
-        }
-        return !known && Poiyomi.OwnsCurve(property);
+            string property = binding.propertyName;
+            if (SharedControl(property)) return false; // Size and Hide are mirrored by Echo itself
+            if (LilToon.OwnsCurve(property))
+                return renderer.sharedMaterials.Any(LilToon.Recognizes) || swaps.Value.Contains(binding.path);
+            if (!Poiyomi.OwnsCurve(property)) return false;
+
+            // Poiyomi reserves every name containing Dissolve. A native lilToon vector
+            // component (e.g. material._DissolveParams.z) must still reach a mixed copy.
+            var materials = renderer.sharedMaterials;
+            if (property.StartsWith("material._Dissolve", StringComparison.Ordinal))
+            {
+                string name = property.Substring("material.".Length).Split('.')[0];
+                if (materials.Any(m => LilToon.Recognizes(m) && m.HasProperty(name)) ||
+                    swaps.Value[binding.path].Any(m => m.HasProperty(name))) return false;
+            }
+            // Preserve the old Poiyomi exclusion on a currently blank or unknown body.
+            return !materials.Any(LilToon.Recognizes) || materials.Any(m => For(m) == Poiyomi);
+        };
     }
 
     public static bool SuffixBroken(Material m, string property) => (For(m) ?? Poiyomi).SuffixBroken(m, property);
-    public static string Names => string.Join(" or ", Backends.Select(b => b.Name));
-    public static string Describe(Material m) => (For(m) ?? Poiyomi).Describe(m);
-    public static string Versions(Func<Type, string> version) => string.Join(" | ", Backends.Select(b => b.VersionInfo(version)));
+    public static string Names => string.Join(" or ", Backends.Select(b => b.Name))
+        + " (Poiyomi Toon 9.3/10, Pro 10/11, or lilToon Opaque, Cutout, Transparent and Multi, with or without Outline)";
+    public static string Describe(Material m) => (LilToon.Unsupported(m) ? LilToon : For(m) ?? Poiyomi).Describe(m);
+    public static string Versions(Func<Type, string> version, GameObject avatar)
+    {
+        var usesLil = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Any(r => r.sharedMaterials.Any(m => LilToon.Recognizes(m) || LilToon.Unsupported(m)));
+        return Poiyomi.VersionInfo(version) + (usesLil ? " | " + LilToon.VersionInfo(version) : "");
+    }
 }

@@ -29,6 +29,7 @@ public static class PortalCheck
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         var clips = d.baseAnimationLayers.Concat(d.specialAnimationLayers).Select(l => l.animatorController).Where(c => c).SelectMany(c => c.animationClips).Distinct().ToArray();
 
+        var privateCurve = PortalShaders.PrivateCurves(clips);
         var missing = new Dictionary<string, int>();
         void Miss(string k) => missing[k] = missing.TryGetValue(k, out var n) ? n + 1 : 1;
         int checkedCurves = 0;
@@ -59,7 +60,11 @@ public static class PortalCheck
                 bool interesting = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled" || b.propertyName.StartsWith("material.", StringComparison.Ordinal)
                                    || b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
                 if (!interesting) continue;   // blendshapes are linked by VRCFury BlendShape Link
-                if (PortalShaders.OwnsCurve(s, b.propertyName)) { dissolveAnims.Add($"{s.name} {b.propertyName}"); continue; }   // the avatar's own dissolve effects: clash, not mirrored
+                if (privateCurve(s, b))
+                {
+                    if (PortalShaders.Poiyomi.OwnsCurve(b.propertyName)) dissolveAnims.Add($"{s.name} {b.propertyName}");
+                    continue;
+                }
                 checkedCurves++;
                 var cp = CopyPath(s);
                 if (cp == null) { Miss($"{s.name}: no copy renderer"); continue; }
@@ -86,7 +91,7 @@ public static class PortalCheck
         sb.AppendLine(missing.Count == 0 ? "OK: every toggle / material curve on a wearer body has a twin on the copy" : $"MISSING on the copy ({missing.Count}):");
         foreach (var kv in missing.OrderBy(k => k.Key)) sb.AppendLine($"  {kv.Key}  x{kv.Value}");
         if (dissolveAnims.Count > 0) sb.AppendLine($"CLASH ({dissolveAnims.Count}): the avatar's own animations drive Poiyomi Dissolve on portal bodies. The portal cut IS that Dissolve (one per material), so while one of these plays it moves or switches off the cut, and the side that comes out doesn't play it: {string.Join(", ", dissolveAnims)}");
-        sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, non-Poiyomi/special {special}, POIYOMI WITHOUT CUT {uncut.Count}");
+        sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, unsupported/special {special}, POIYOMI OR LILTOON WITHOUT CUT {uncut.Count}");
         foreach (var u in uncut) sb.AppendLine("  " + u);
 
         // skins that aren't portal bodies but can be on (now, or switched on by a menu): they'd never be cut / copied
@@ -105,7 +110,7 @@ public static class PortalCheck
                         && s.sharedMaterials.Any(m => PortalShaders.Named(m) != null)
                         && CanShow(s.transform) && (s.enabled || toggled.Contains(AnimationUtility.CalculateTransformPath(s.transform, root))))
             .Select(s => s.name).ToList();
-        sb.AppendLine(outside.Count == 0 ? "OK: no Poiyomi skin outside the portal set can be shown"
+        sb.AppendLine(outside.Count == 0 ? "OK: no supported Poiyomi or lilToon skin outside the portal set can be shown"
                                          : $"NOT PORTAL BODIES but can be shown ({outside.Count}, never cut or copied): {string.Join(", ", outside)}");
 
         // dead curves caused by the portal: (a) a copy curve whose property is gone on the copy while the wearer's twin is

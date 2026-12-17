@@ -1,0 +1,14 @@
+// Echo Portals - ring cut for lilToon.
+Shader "Hidden/*LIL_SHADER_NAME*/CutoutPasses" {
+    Properties {
+        lilProperties "Default"
+        lilProperties "DefaultCutout"
+        lilProperties "lilCustomShaderProperties.lilblock"
+    }
+    HLSLINCLUDE
+        #define LIL_RENDER 1
+        #define LIL_CUSTOM_PROPERTIES float _PortalRingSize; float _PortalHide; float _PortalCopy;
+    ENDHLSL
+    lilSubShaderInsert "lilCustomShaderInsert.lilblock"
+    lilSubShaderBRP "Default"
+}

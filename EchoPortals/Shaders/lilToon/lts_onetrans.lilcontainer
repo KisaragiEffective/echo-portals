@@ -1,0 +1,16 @@
+// Echo Portals - ring cut for lilToon.
+Shader "*LIL_SHADER_NAME*OnePassTransparent" {
+    Properties {
+        lilProperties "Default"
+        lilProperties "DefaultTransparent"
+        lilProperties "lilCustomShaderProperties.lilblock"
+    }
+    // The optimizer injects a cbuffer even in the UV retention pass.
+    HLSLINCLUDE
+        #include "HLSLSupport.cginc"
+    ENDHLSL
+    lilPassShaderName "Hidden/*LIL_SHADER_NAME*/TransparentPasses"
+    lilSubShaderTags { "Queue" = "AlphaTest+10" "RenderType" = "TransparentCutout" }
+    lilSubShaderBRP "DefaultUsePassNoForwardAdd"
+    CustomEditor "*LIL_EDITOR_NAME*"
+}

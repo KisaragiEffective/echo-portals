@@ -9,17 +9,17 @@ using VRC.SDKBase.Editor.BuildPipeline;
 
 // Build-time material swap conversion (0.2.1). The installer converts swaps only inside VRCFury Full Controllers
 // (PortalSwaps); a VRCFury Toggle's Material Swap, the avatar's own FX layer or another tool's swaps would put an UNCUT
-// Poiyomi material on a portal body and the shader patch step stopped the build ("reinstall" never fixed those).
+// material on a portal body and the shader patch step stopped the build ("reinstall" never fixed those).
 // This step runs after VRCFury / NDMF built the controllers and before Thry locks the materials (100). For every portal
 // body it:
-//   - converts uncut Poiyomi materials in material-swap keys AND in the resting slots (a default-on toggle or VRCFury's
+//   - converts supported uncut materials in material-swap keys AND in the resting slots (a default-on toggle or VRCFury's
 //     Apply During Upload puts its material on the renderer itself) into cut build copies in Assets/_PortalPatched/Swaps;
 //   - keeps every copy body in step: resting slots and swap curves get the copy body's version of what the wearer wears
 //     (inverted copy variant; the twin and clone bodies wear your cut material; slots that can't be cut are blanked);
 //     a copy curve already in the clip (installer-converted Full Controllers) is kept only if it matches.
 // The user's materials and clips are never edited: clips go through PortalBuildClips (build clones + rewire), and
 // materials are copied in memory first (so Thry's duplicate-material bookkeeping never sees a copy of a locked original).
-// A swapped-in Poiyomi material that can't be cut stops the build here, with the reason; slots the installer already
+// A swapped-in supported material that can't be cut stops the build here, with the reason; slots the installer already
 // couldn't cut stay as they were (uncut on you, blank on the copy), as before.
 public static class PortalSwapBuild
 {
@@ -171,9 +171,8 @@ public static class PortalSwapBuild
         }
         // stop before Thry locks anything: a part that can't be cut would stay visible past the blue ring
         if (failed.Count > 0)
-            throw new Exception("a menu puts a Poiyomi material the portal can't cut on a part that goes through the portal. Switch that " +
-                "material swap off, or use a Poiyomi material with Dissolve there (Toon 9.3, Toon 10, Pro 10 or 11); reinstalling Echo " +
-                "Portals won't change this. " + string.Join("; ", failed.Distinct().Take(6)) + (failed.Distinct().Count() > 6 ? $" (+{failed.Distinct().Count() - 6} more)" : ""));
+            throw new Exception("a portal part uses a material that couldn't be converted. Check the material and its swaps. " +
+                $"The cut needs {PortalShaders.Names}. " + string.Join("; ", failed.Distinct().Take(6)) + (failed.Distinct().Count() > 6 ? $" (+{failed.Distinct().Count() - 6} more)" : ""));
         int rewired = PortalBuildClips.Rewire(d, map);
         AssetDatabase.SaveAssets();
         if (ownDissolve.Count > 0) Debug.LogWarning("[Portal] " + PortalBuilder.OwnDissolveWarning(ownDissolve));

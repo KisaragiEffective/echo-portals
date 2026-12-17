@@ -48,7 +48,7 @@ public static class PortalLog
         Application.logMessageReceivedThreaded += OnLog;
         Write($"Echo Portals build log {DateTime.Now:yyyy-MM-dd HH:mm:ss}  ({(EditorApplication.isPlayingOrWillChangePlaymode ? "play mode" : "upload / build")})");
         Write($"tool {ToolVersion} | Unity {Application.unityVersion} | {SystemInfo.operatingSystem}");
-        Write($"VRChat SDK {Version(typeof(VRCAvatarDescriptor))} | VRCFury {Version(Type.GetType("VF.Model.VRCFury, VRCFury"))} | NDMF {Version(Type.GetType("nadena.dev.ndmf.BuildContext, nadena.dev.ndmf"))} | {PortalShaders.Versions(Version)}");
+        Write($"VRChat SDK {Version(typeof(VRCAvatarDescriptor))} | VRCFury {Version(Type.GetType("VF.Model.VRCFury, VRCFury"))} | NDMF {Version(Type.GetType("nadena.dev.ndmf.BuildContext, nadena.dev.ndmf"))} | {PortalShaders.Versions(Version, avatar)}");
         Write($"build tools: Modular Avatar {Package("nadena.dev.modular-avatar")} | AAO {Package("com.anatawa12.avatar-optimizer")} | d4rk Avatar Optimizer {D4rk()} | LAC {Package("dev.limitex.avatar-compressor")}");
         Write($"avatar '{avatar.name}'");
         try

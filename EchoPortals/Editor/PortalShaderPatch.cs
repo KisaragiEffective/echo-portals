@@ -169,7 +169,7 @@ public static class PortalShaderPatch
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
                 {
                     var frames = AnimationUtility.GetObjectReferenceCurve(clip, b);
-                    // a menu that swaps an UNCUT Poiyomi material onto a portal body that the swap step (PortalSwapBuild, 90)
+                    // a menu that swaps an UNCUT material onto a portal body that the swap step (PortalSwapBuild, 90)
                     // couldn't convert = part of the body that never goes through the portal: stop the build instead of shipping it
                     if (bodies.Contains(b.path))
                         foreach (var k in frames)
@@ -183,7 +183,7 @@ public static class PortalShaderPatch
                     if (changed) AnimationUtility.SetObjectReferenceCurve(PortalBuildClips.Writable(clip, map), b, frames);
                 }
             if (uncut.Count > 0) throw new Exception("a menu swaps in a material the portal can't cut, on a part that goes through the portal. " +
-                "Switch that material swap off, or give it a Poiyomi material (Toon 9.3, Toon 10, Pro 10 or 11); reinstalling Echo Portals won't change this. " +
+                $"Switch that material swap off, or use {PortalShaders.Names}. Reinstalling Echo Portals won't change this. " +
                 string.Join("; ", uncut.Take(6)) + (uncut.Count > 6 ? $" (+{uncut.Count - 6} more)" : ""));
             PortalBuildClips.Rewire(d, map);
             // ring size: with the Size slider the animator drives the property from 0 (smallest); an install from before the

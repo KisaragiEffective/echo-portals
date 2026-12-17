@@ -50,18 +50,18 @@ and people in the instance see it too. Expect rough edges, and back up your proj
 - A PC avatar in the Unity 2022.3 version VRChat uses, with the **VRChat Avatars SDK** (tested with 3.10.5 and 3.10.6).
 - [VRCFury](https://vrcfury.com) (free, tested with 1.1437.0). The portal menu, toggles and face links are VRCFury
   components. Much newer VRCFury versions may need an Echo Portals update.
-- [Poiyomi](https://www.poiyomi.com) shaders on every part of the avatar that should go through the portal.
-  Tested with the free Poiyomi Toon 10.0.29, Poiyomi Toon 9.3, and Poiyomi Pro 10 and 11.
-  Parts on other shaders stay on your side of the portal and are hidden on the side that comes out.
+- Use [Poiyomi](https://www.poiyomi.com) or [lilToon](https://lilxyzw.github.io/lilToon/) on the parts that
+  should go through the portal. You can mix them, even on the same mesh. Tested with free Poiyomi Toon 10.0.29,
+  Toon 9.3, Pro 10 and 11, and the [supported lilToon shaders](#about-liltoon).
 - A humanoid rig with Chest, Head and the index, middle and little finger bones mapped on both hands.
 - Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal: the portal cut
   *is* Poiyomi's Dissolve, and a material has only one. The install report names those materials, and the check
-  lists the avatar's own Dissolve animations on portal parts.
+  lists the avatar's own Poiyomi Dissolve animations on portal parts.
 - **d4rk Avatar Optimizer isn't supported yet.** It runs before Echo Portals at upload, merges meshes the portal has
   to keep apart and rebuilds the animator. If it's set to optimize the avatar, the build stops and says so: untick
   *Apply on Upload* on its component for that avatar (with no component, turn off d4rk's *Always Optimize on Upload*
   setting). Other avatar optimizers haven't been tested.
-- **PC only.** VRChat doesn't allow Poiyomi or avatar cameras on Android / Quest.
+- **PC only.** VRChat doesn't allow these avatar shaders or avatar cameras on Android / Quest.
 
 ## Install with ALCOM / VCC
 
@@ -77,7 +77,7 @@ ALCOM or VRChat Creator Companion (VCC).
 2. Add the NexRush listing at <https://nexrushvr.github.io/vpm/index.json>.
 3. For betas, enable **Show pre-release packages**.
 4. Install **Echo Portals** in your project's package manager in ALCOM or VCC. Update it there too.
-5. Install [Poiyomi](https://www.poiyomi.com) separately if you don't already have it.
+5. Install the shaders your avatar uses separately (Poiyomi, lilToon or both).
 
 ## Install by copying the folder
 
@@ -95,8 +95,8 @@ remove Echo Portals from the avatar and install it again.
 2. Choose **Tools > Echo Portals > Install on selected avatar**.
 3. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
    off by default, also covered), any part that can't be cut, and the menu that was added. A WARNING line (also
-   shown when the install finishes) names materials whose own Dissolve effect the portal replaces. If no part can
-   be cut (for example the avatar uses lilToon, not Poiyomi), the installer stops, adds nothing to the avatar and
+   shown when the install finishes) names Poiyomi materials whose Dissolve effect the portal replaces. If no part can
+   be cut (for example if every material uses lilToon Lite), the installer stops, adds nothing to the avatar and
    lists the shaders it found.
 
 Everything the installer creates goes into `Assets/EchoPortals/Generated/<avatar name>`. Before it changes anything
@@ -106,10 +106,10 @@ it saves `install-record.json` there, so it can be removed again.
 
 1. Enter play mode with the avatar in the scene.
 2. Select it and choose **Tools > Echo Portals > Check selected avatar (play mode)**.
-3. Every check line should say OK, and "POIYOMI WITHOUT CUT" should be 0. The check looks for:
+3. Every check line should say OK, and "POIYOMI OR LILTOON WITHOUT CUT" should be 0. The check looks for:
    - menu toggles that don't reach the side that comes out;
    - materials a menu can show on a portal part without the cut;
-   - menu animations the portal would break ("CLASH" lines: the avatar's own Dissolve animations);
+   - menu animations the portal would break ("CLASH" lines: the avatar's own Poiyomi Dissolve animations);
    - clothing a menu can show that isn't set up for the portal;
    - toggles that would fight over the copy.
 
@@ -126,8 +126,8 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
   "off" from the scene, so that part would stay on. Put it back, or remove Echo Portals and install it again, and try
   things out with the menu in play mode;
 - your Poiyomi version's dissolve code isn't recognised;
-- a menu swaps a material the portal can't cut onto a portal part (the error names the material, the part and the
-  animation): switch that material swap off, or use a Poiyomi material with Dissolve there;
+- a supported material fails to convert on a portal part or in a menu animation. Check the named slot and
+  use a supported Poiyomi or lilToon material there.
 - one of your own animations couldn't be pointed at the build copy;
 - a material couldn't be locked, or the patched shader doesn't compile;
 - the avatar would go over VRChat's constraint or contact limit (the Planner shows what to drop);
@@ -135,9 +135,10 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
 - one of the portal build steps (material swaps, mirror, shader patch, SPS, full portaling) fails; the build log
   says why.
 
-Menu material swaps (a hair colour in a VRCFury toggle, a Full Controller or your own FX layer) are converted
-during the build: the swapped-in Poiyomi material gets the portal cut, and the side that comes out swaps along.
-There's nothing to reinstall for that.
+Echo converts material swaps in VRCFury Full Controllers when you install it. At build time, it also
+checks the resting materials and swaps from VRCFury toggles, your FX layer and other tools. If a menu
+changes your hair colour, the part coming out changes too. Supported Poiyomi and lilToon materials
+get the cut on both sides without a reinstall.
 
 Your own clips, controllers and materials are never edited at build time. The build works on copies in
 `Assets/_PortalPatched`, a cache you can delete while Unity is closed. The patched shaders are saved next to
@@ -147,9 +148,9 @@ Poiyomi's own locked shaders.
 
 Every play-mode or upload build of an avatar with Echo Portals writes a log to `Logs/EchoPortals/last-build.txt`
 in your project folder (next to `Assets`, not inside it). It lists your Unity, VRChat SDK, VRCFury, NDMF and
-Poiyomi versions, what Echo Portals has on the avatar, which shader each portal body uses (and which ones it can't
-cut), every Echo Portals step, and every error during the build with its full stack trace, including errors from
-other tools. **Tools > Echo Portals > Open the last build log** shows the file. When you ask for help, attach that
+Poiyomi versions, plus the lilToon version on avatars that use it. It records the portal setup, which shaders
+each body uses, which ones it can't cut, every Echo Portals step and every error during the build with its
+full stack trace, including errors from other tools. **Tools > Echo Portals > Open the last build log** shows the file. When you ask for help, attach that
 file: it has your project's object and file names and the folder your project is in (which can include your Windows
 user name), nothing from your accounts.
 
@@ -169,6 +170,22 @@ This repo contains no Poiyomi files. The portal needs one extra line in Poiyomi'
 a build step adds that line to the locked copies of your shaders that Poiyomi's own optimizer makes for that upload.
 Your Poiyomi install itself never changes. Echo Portals is not affiliated with Poiyomi.
 
+## About lilToon
+
+Install lilToon in the Unity project before you set up Echo Portals. Echo uses lilToon's installed shader
+blocks to draw the avatar. The cut works with **Opaque, Cutout, Transparent, One Pass Transparent,
+Two Pass Transparent and Multi**, each with or without Outline. The shaders were tested with lilToon
+1.10.3 and 2.3.x. The mixed-avatar build was tested with 2.3.4.
+
+The portal cut leaves lilToon's own Dissolve settings and animations intact. A dissolve on your sleeve
+also plays on the part coming out of the other ring. The cut has no edge glow on lilToon.
+
+Changing Rendering Mode in the inspector can switch a portal material back to a stock shader. If you
+choose a supported mode, Echo reapplies the cut to a build copy in play mode and on upload.
+
+Lite, Fur, Gem, Refraction, Tessellation, Overlay, FakeShadow, Outline Only and other specialized variants
+can't be cut yet. This includes the specialized Multi shaders for Fur, Gem and Refraction.
+
 ## Cost
 
 It's heavy. A second copy of your body is what comes out of the orange ring, so on the test avatar it roughly doubles
@@ -185,6 +202,8 @@ but they still count toward the performance rank.
 
 ## Known limits
 
+- Unsupported materials, including [specialized lilToon variants](#about-liltoon), stay visible on the
+  wearer and disappear from portal copies. Check the install report for the shader names.
 - One way at a time: in through blue, out through orange (*Swap direction* turns them around). With full portaling
   added, the orange ring also takes you back out of the blue one, but only one ring works at a time.
 - Extra orange exits don't follow *Swap direction*.
@@ -196,13 +215,12 @@ but they still count toward the performance rank.
 - SPS pieces aren't cut in half at the ring: the whole socket or plug moves over once its tip is through. SPS only
   goes through the first orange ring (the contact limit doesn't allow more).
 - A mesh whose name is used twice on the avatar is left out and named in the report.
-- Installing again without deleting the Generated folder leaves numbered material copies behind. They work, but
+- Installing again without deleting `Generated/<avatar name>` leaves numbered material copies behind. They work, but
   they're clutter.
 - Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
   cut can't know how a part got there. Don't aim the blue ring at yourself from across the room.
 - On the clone, eyes, lashes and mouth parts can still float in place when the clone's head goes through its own blue
-  ring. This happens with face parts drawn by special eye shaders rather than plain Poiyomi. A fix is planned for the
-  next release.
+  ring. This can happen with special eye shaders. A fix is planned for the next release.
 
 ## Coming next
 
@@ -212,5 +230,7 @@ but they still count toward the performance rank.
 
 ## License
 
-[MIT](https://github.com/NexRushVr/echo-portals/blob/main/LICENSE). Uses [VRCFury](https://vrcfury.com) and works with [Poiyomi](https://www.poiyomi.com) shaders, both
-by their own authors.
+[MIT](https://github.com/NexRushVr/echo-portals/blob/main/LICENSE). Uses [VRCFury](https://vrcfury.com) and works with
+[Poiyomi](https://www.poiyomi.com) and [lilToon](https://lilxyzw.github.io/lilToon/) shaders. Each project belongs to its respective authors. The lilToon
+shader files in `EchoPortals/Shaders/lilToon` build on lilToon's installed shader blocks; lilToon's MIT notice is in
+`lilToon-LICENSE.txt` next to them.

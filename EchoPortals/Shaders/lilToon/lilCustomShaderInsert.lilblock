@@ -1,0 +1,17 @@
+// Echo Portals - ring cut for lilToon.
+// The Meta pass supplies no object position and does not draw the avatar.
+#if !defined(UNITY_PASS_META)
+    #define LIL_V2F_FORCE_POSITION_OS
+    #define BEFORE_UNPACK_V2F EchoPortalClip(input.positionOSdissolve.xyz);
+
+    void EchoPortalClip(float3 p)
+    {
+        float radius = 0.3 * lerp(0.5, 4.0, _PortalRingSize);
+        // Echo turns the exit skeleton through 180 degrees about Y.
+        // Undo that flip for the half-space test. The disc is unchanged.
+        bool exitSide = _PortalCopy > 0.5;
+        float depth = exitSide ? 5.0 - p.z : p.z - 5.0;
+        bool through = depth >= 0.0 && dot(p.xy, p.xy) <= radius * radius;
+        if (_PortalHide >= 0.5 || through != exitSide) discard;
+    }
+#endif
