@@ -100,12 +100,18 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
 - none of the avatar's meshes is a portal part (nothing could be cut at install, or a prefab revert / re-imported
   avatar undid it): remove Echo Portals from the avatar and install it again;
 - your Poiyomi version's dissolve code isn't recognised;
-- a menu swaps an uncut Poiyomi material onto a portal part (install again to convert it);
+- a menu swaps a material the portal can't cut onto a portal part (the error names the material, the part and the
+  animation): switch that material swap off, or use a Poiyomi material with Dissolve there;
 - one of your own animations couldn't be pointed at the build copy;
 - a material couldn't be locked, or the patched shader doesn't compile;
 - the avatar would go over VRChat's constraint or contact limit (the Planner shows what to drop);
 - full portaling is added but a portal material is missing its hide switch (install again);
-- one of the portal build steps (mirror, shader patch, SPS, full portaling) fails; the build log says why.
+- one of the portal build steps (material swaps, mirror, shader patch, SPS, full portaling) fails; the build log
+  says why.
+
+Menu material swaps (a hair colour in a VRCFury toggle, a Full Controller or your own FX layer) are converted
+during the build: the swapped-in Poiyomi material gets the portal cut, and the side that comes out swaps along.
+There's nothing to reinstall for that.
 
 Your own clips, controllers and materials are never edited at build time. The build works on copies in
 `Assets/_PortalPatched`, a cache you can delete while Unity is closed. The patched shaders are saved next to
@@ -127,6 +133,9 @@ Choose **Tools > Echo Portals > Remove from selected avatar**. It puts every ren
 back the way the install record says, and deletes the portal rig. The files in
 `Assets/EchoPortals/Generated/<avatar name>` stay. Delete that folder yourself if you don't install again
 (installing again without deleting it works, but leaves numbered material copies behind).
+
+To install again, remove it first: **Install on selected avatar** refuses an avatar that already has Echo Portals.
+Add extra orange exits, the clone or full portaling again afterwards if you had them.
 
 ## About Poiyomi
 

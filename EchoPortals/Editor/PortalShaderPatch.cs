@@ -177,19 +177,22 @@ public static class PortalShaderPatch
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
                 {
                     var frames = AnimationUtility.GetObjectReferenceCurve(clip, b);
-                    // a menu that swaps an UNCUT Poiyomi material onto a portal body (swap not converted at install) = part of
-                    // the body that never goes through the portal: stop the build instead of shipping it
+                    // a menu that swaps an UNCUT Poiyomi material onto a portal body that the swap step (PortalSwapBuild, 90)
+                    // couldn't convert = part of the body that never goes through the portal: stop the build instead of shipping it
                     if (bodies.Contains(b.path))
                         foreach (var k in frames)
                             if (k.value is Material um && !IsPortalMaterial(um) && um.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0)
-                                uncut.Add($"{um.name} on {b.path} ({clip.name})");
+                                uncut.Add($"'{um.name}' on {b.path}, {b.propertyName.Replace("m_Materials.Array.data", "slot ")}, clip '{clip.name}'" +
+                                          (PortalSwapBuild.Why(um) is string w ? $": {w}" : ": not converted (did the material swap step run?)"));
                     bool changed = false;
                     for (int i = 0; i < frames.Length; i++)
                         if (frames[i].value is Material m) { var c = BuildCopy(m); if (c != m) { frames[i].value = c; changed = true; keys++; } }
                     // never edit the user's own clip (e.g. the installer's swap clips): write into a build clone
                     if (changed) AnimationUtility.SetObjectReferenceCurve(PortalBuildClips.Writable(clip, map), b, frames);
                 }
-            if (uncut.Count > 0) throw new Exception("menu swaps uncut materials onto portal bodies (reinstall Echo Portals so the swaps are converted): " + string.Join("; ", uncut.Take(6)));
+            if (uncut.Count > 0) throw new Exception("a menu swaps in a material the portal can't cut, on a part that goes through the portal. " +
+                "Switch that material swap off, or give it a Poiyomi material (Toon 9.3, Toon 10, Pro 10 or 11); reinstalling Echo Portals won't change this. " +
+                string.Join("; ", uncut.Take(6)) + (uncut.Count > 6 ? $" (+{uncut.Count - 6} more)" : ""));
             PortalBuildClips.Rewire(d, map);
             // ring size: with the Size slider the animator drives the property from 0 (smallest); an install from before the
             // slider has no curve for it, so its patched materials must sit at the 1x value or the cut would be half the ring

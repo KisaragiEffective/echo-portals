@@ -9,6 +9,7 @@ using UnityEngine;
 // avatar's original, uncut materials back: in VRChat the wearer's hair then stays visible past ring A.
 // Fix: give each such VRCFury Full Controller a portal copy of its controller + clips where every swapped-in material is a
 // portal (dissolve) version, and the same swaps also drive the copy body with copy-variant materials.
+// Swaps anywhere else (VRCFury Toggles, the avatar's own FX, other tools) are converted at build time by PortalSwapBuild.
 public static class PortalSwaps
 {
     // set per Apply: where the controller copies and the swapped-in portal materials go
