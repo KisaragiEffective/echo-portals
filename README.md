@@ -59,7 +59,8 @@ and people in the instance see it too. Expect rough edges, and back up your proj
   lists the avatar's own Dissolve animations on portal parts.
 - **d4rk Avatar Optimizer isn't supported yet.** It runs before Echo Portals at upload, merges meshes the portal has
   to keep apart and rebuilds the animator. If it's set to optimize the avatar, the build stops and says so: untick
-  *Apply on Upload* on its component for that avatar. Other avatar optimizers haven't been tested.
+  *Apply on Upload* on its component for that avatar (with no component, turn off d4rk's *Always Optimize on Upload*
+  setting). Other avatar optimizers haven't been tested.
 - **PC only.** VRChat doesn't allow Poiyomi or avatar cameras on Android / Quest.
 
 ## Install
