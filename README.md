@@ -55,7 +55,8 @@ and people in the instance see it too. Expect rough edges, and back up your proj
   Parts on other shaders stay on your side of the portal and are hidden on the side that comes out.
 - A humanoid rig with Chest, Head and the index, middle and little finger bones mapped on both hands.
 - Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal: the portal cut
-  *is* Poiyomi's Dissolve, and a material has only one. The install report and the check name those materials.
+  *is* Poiyomi's Dissolve, and a material has only one. The install report names those materials, and the check
+  lists the avatar's own Dissolve animations on portal parts.
 - **d4rk Avatar Optimizer isn't supported yet.** It runs before Echo Portals at upload, merges meshes the portal has
   to keep apart and rebuilds the animator. If it's set to optimize the avatar, the build stops and says so: untick
   *Apply on Upload* on its component for that avatar. Other avatar optimizers haven't been tested.
@@ -96,8 +97,8 @@ Upload as usual from the VRChat SDK panel. If something would come out broken, t
 starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens when:
 
 - d4rk Avatar Optimizer is set to optimize the avatar (see Requirements);
-- none of the avatar's meshes is a portal part any more, which happens after a prefab revert or re-importing the
-  avatar: remove Echo Portals from the avatar and install it again;
+- none of the avatar's meshes is a portal part (nothing could be cut at install, or a prefab revert / re-imported
+  avatar undid it): remove Echo Portals from the avatar and install it again;
 - your Poiyomi version's dissolve code isn't recognised;
 - a menu swaps an uncut Poiyomi material onto a portal part (install again to convert it);
 - one of your own animations couldn't be pointed at the build copy;

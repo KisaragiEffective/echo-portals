@@ -30,9 +30,11 @@ public static class PortalGuard
         int bodies = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Count(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA");
         if (bodies == 0)
-            problems.Add("Echo Portals is on this avatar, but none of its meshes is set up as a portal body any more (their root bone " +
-                "isn't the portal's FrameA: a prefab revert or re-importing the avatar puts the original root bones back), so nothing " +
-                "would be cut. Select the avatar, choose Tools > Echo Portals > Remove from selected avatar, then Install again.");
+            problems.Add("Echo Portals is on this avatar, but none of its meshes is set up as a portal body (no mesh has the portal's " +
+                "FrameA as root bone), so nothing would be cut. Either nothing could be cut when it was installed (the portal needs " +
+                "Poiyomi on the parts that go through), or a prefab revert / re-imported avatar put the original root bones back. " +
+                "Select the avatar, choose Tools > Echo Portals > Remove from selected avatar, then Install again: the installer " +
+                "says which shaders it can't cut.");
         var d4rk = D4rk(avatar);
         if (d4rk != null) problems.Add(d4rk);
         return problems.Count == 0 ? null : string.Join("\n", problems);
@@ -59,11 +61,23 @@ public static class PortalGuard
         if (Application.isPlaying)
         {
             if (!EditorPrefs.GetBool(D4rkPrefs + "DoOptimizeInPlayMode", true)) return null;
+            if (D4rkRanThisPlaySession()) return null;   // d4rk optimizes only the first avatar of a play session
             how += " (for play mode alone, turning off d4rk's \"Optimize in Play Mode\" setting is enough)";
         }
         return "d4rk Avatar Optimizer is set to optimize this avatar during the build: " + how + ", then build again. " +
             "Echo Portals doesn't work with d4rk yet: d4rk runs before the portal's build steps, merges meshes the portal has to " +
             "keep apart and rebuilds the animator, so the portal would come out broken.";
+    }
+
+    static bool D4rkRanThisPlaySession()
+    {
+        try
+        {
+            var hook = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("d4rkpl4y3r.AvatarOptimizer.AvatarBuildHook", false)).FirstOrDefault(t => t != null);
+            var f = hook?.GetField("didRunInPlayMode", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            return f != null && f.FieldType == typeof(bool) && (bool)f.GetValue(null);
+        }
+        catch { return false; }
     }
 
     static bool ApplyOnUpload(Component comp)
