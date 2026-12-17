@@ -67,9 +67,10 @@ and people in the instance see it too. Expect rough edges, and back up your proj
 
 Back up your project first. Use only one installation method per project.
 
-**Switching from a copied folder?** Before installing the package, delete only `Assets/EchoPortals/Editor` and
-`Assets/EchoPortals/Shaders` in Unity. **Keep `Assets/EchoPortals/Generated`** because it holds your avatar installs.
-If you already installed both copies, delete those same two folders, then remove and reinstall Echo Portals in
+**Switching from a copied folder?** Before installing the package, delete everything in `Assets/EchoPortals`
+in Unity except the `Generated` folder (that is `Editor`, `Shaders` and, if you have it, `LICENSE.txt`).
+**Keep `Assets/EchoPortals/Generated`** because it holds your avatar installs.
+If you already installed both copies, delete those same files, then remove and reinstall Echo Portals in
 ALCOM or VRChat Creator Companion (VCC).
 
 1. Add the [VRCFury listing](https://vcc.vrcfury.com) first.
@@ -84,7 +85,7 @@ ALCOM or VRChat Creator Companion (VCC).
 2. Copy the `EchoPortals` folder from this repo into your project's `Assets` folder, so you have
    `Assets/EchoPortals/Editor` and `Assets/EchoPortals/Shaders`.
 
-To update a copied install, replace only those two folders. **Keep `Assets/EchoPortals/Generated`**.
+To update a copied install, replace those two folders (and `LICENSE.txt`). **Keep `Assets/EchoPortals/Generated`**.
 An install from 0.1 keeps working after the update. To get the Size slider, Arrows and Clone view on it,
 remove Echo Portals from the avatar and install it again.
 
