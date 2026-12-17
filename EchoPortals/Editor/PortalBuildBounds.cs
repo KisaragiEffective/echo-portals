@@ -35,6 +35,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             if (unhidden.Count > 0)
             {
                 Debug.LogError($"[Portal] build stopped: full portaling can't hide these materials ({string.Join(", ", unhidden)}): their shader wasn't patched. Unlock and re-lock them, or turn full portaling off in Tools > Echo Portals > Planner.");
+                PortalLog.End("BUILD STOPPED: materials without the hide switch");
                 return false;
             }
         }
@@ -44,6 +45,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         {
             Debug.LogError($"[Portal] build stopped: {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +
                            "Use fewer bodies in Tools > Echo Portals > Planner.");
+            PortalLog.End("BUILD STOPPED: over VRChat's limits");
             return false;
         }
         return true;

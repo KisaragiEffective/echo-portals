@@ -99,7 +99,7 @@ public sealed class PortalMirrorBuild : IVRCSDKPreprocessAvatarCallback
         catch (Exception e)
         {
             // never upload a portal avatar whose copy doesn't follow the menus
-            Debug.LogError("[Portal] mirror failed, build stopped: " + e.Message);
+            PortalLog.Failed("mirror", e);
             return false;
         }
     }

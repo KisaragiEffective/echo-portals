@@ -200,6 +200,6 @@ public sealed class PortalFullBuild : IVRCSDKPreprocessAvatarCallback
         var rig = avatar.transform.Find(PortalBuilder.RigName);
         if (!PortalFull.Installed(rig)) return true;
         try { Debug.Log($"[Portal] full portaling: {PortalFull.AddProbes(avatar)} body probes for the orange sensor"); return true; }
-        catch (Exception e) { Debug.LogError("[Portal] full portaling build step failed: " + e); return false; }
+        catch (Exception e) { PortalLog.Failed("full portaling", e); return false; }
     }
 }

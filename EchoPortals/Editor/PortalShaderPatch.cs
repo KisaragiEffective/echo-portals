@@ -215,7 +215,7 @@ public sealed class PortalShaderPatchBuild : IVRCSDKPreprocessAvatarCallback
         catch (Exception e)
         {
             // never upload a portal avatar whose cut doesn't work
-            Debug.LogError("[Portal] shader patch failed, build stopped: " + e.Message);
+            PortalLog.Failed("shader patch", e);
             return false;
         }
     }

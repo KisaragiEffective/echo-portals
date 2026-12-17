@@ -89,6 +89,15 @@ Your own clips, controllers and materials are never edited at build time. The bu
 `Assets/_PortalPatched`, a cache you can delete while Unity is closed. The patched shaders are saved next to
 Poiyomi's own locked shaders.
 
+## If play mode or the upload fails
+
+Every play-mode or upload build of an avatar with Echo Portals writes a log to `Logs/EchoPortals/last-build.txt`
+in your project folder (next to `Assets`, not inside it). It lists your Unity, VRChat SDK, VRCFury, NDMF and
+Poiyomi versions, what Echo Portals has on the avatar, which shader each portal body uses (and which ones it can't
+cut), every Echo Portals step, and every error during the build with its full stack trace, including errors from
+other tools. **Tools > Echo Portals > Open the last build log** shows the file. When you ask for help, attach that
+file: it has your project's object and file names, nothing from your accounts.
+
 ## Remove
 
 Choose **Tools > Echo Portals > Remove from selected avatar**. It puts every renderer and VRCFury Full Controller

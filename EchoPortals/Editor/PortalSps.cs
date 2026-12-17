@@ -359,6 +359,6 @@ public sealed class PortalSpsBuild : IVRCSDKPreprocessAvatarCallback
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
         try { var r = PortalSps.Apply(avatar); if (r != null) Debug.Log(r); return true; }
-        catch (Exception e) { Debug.LogError("[Portal] SPS step failed, build stopped: " + e.Message); return false; }
+        catch (Exception e) { PortalLog.Failed("SPS", e); return false; }
     }
 }
