@@ -66,7 +66,9 @@ public static class PortalSwaps
                             var csk = copy.GetComponent<SkinnedMeshRenderer>();
                             bool wearerLike = csk && wearerBodies.Any(t => csk.transform.IsChildOf(t));   // the twin and clone bodies wear your materials
                             var cb = EditorCurveBinding.PPtrCurve(AnimationUtility.CalculateTransformPath(copy, root.transform), typeof(SkinnedMeshRenderer), b.propertyName);
-                            AnimationUtility.SetObjectReferenceCurve(clip, cb, wearerLike ? wear : cf);
+                            // wearer-like bodies keep your materials, except slots the portal can't cut (blank there, like the body itself)
+                            var wl = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = k.value is Material wm && !PortalCheck.IsPoiyomi(wm) ? PortalBuilder.Nothing() : k.value }).ToArray();
+                            AnimationUtility.SetObjectReferenceCurve(clip, cb, wearerLike ? wl : cf);
                             copyCurves++;
                         }
                     }

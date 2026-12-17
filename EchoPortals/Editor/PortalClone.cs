@@ -111,7 +111,9 @@ public static class PortalClone
         foreach (var s in clone.Find("Copy").GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (!wearer.TryGetValue(s.name, out var w)) continue;
-            s.sharedMaterials = w.sharedMaterials;        // cut like you, at the clone's own blue ring
+            // cut like you, at the clone's own blue ring; slots the portal can't cut (custom eye / lash stencil passes) are
+            // blanked like on every other copy, or they'd stay floating when the clone's head goes through its blue ring
+            s.sharedMaterials = w.sharedMaterials.Select(m => m && PortalCheck.IsPoiyomi(m) ? m : PortalBuilder.Nothing()).ToArray();
             s.rootBone = frameA;
             s.probeAnchor = body.Find(hips.name);
             EditorUtility.SetDirty(s); skins++;
