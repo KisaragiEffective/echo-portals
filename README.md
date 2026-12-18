@@ -180,7 +180,7 @@ avatar in Unity play mode and through the upload build steps. For **1.10.3**, we
 In-game tests so far used Poiyomi. We haven't tested lilToon in VRChat yet.
 
 The portal cut leaves lilToon's own Dissolve settings and animations intact. A dissolve on your sleeve
-also plays on the part coming out of the other ring. The cut has no edge glow on lilToon.
+also plays on the part coming out of the other ring. A thin cyan glow marks the cut on both the wearer and the copy.
 
 Changing Rendering Mode in the inspector can switch a portal material back to a stock shader. If you
 choose a supported mode, Echo reapplies the cut to a build copy in play mode and on upload.
