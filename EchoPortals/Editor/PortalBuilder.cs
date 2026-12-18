@@ -114,16 +114,36 @@ public static class PortalBuilder
 
     // VRCFury's BlendShape Link finds its base skin by NAME: the shortest path among ALL skins with that name, Echo's own
     // copies included. That can be another of the avatar's skins (two meshes named "Back"), or the wearer's own copy when
-    // the wearer's parent path is at least as long as a copy folder's ("Portal/Twin/Copy/" 17, "Portal/Clone1/Copy/" 19,
-    // "Portal/PortalB/Copy/" 20; the copy would then link to itself). Then the face link is skipped and the build mirrors
-    // the wearer's blendshape animations onto its copies instead (PortalMirror; decided per copy, PortalRootBones.DecideLinks).
+    // the wearer's parent path is longer than a copy folder's ("Portal/Twin/Copy/" 17, "Portal/Clone1/Copy/" 19,
+    // "Portal/PortalB/Copy/" 20; at equal length the hierarchy order decides; the copy would then link to itself). Then the
+    // face link is skipped and the build mirrors the wearer's blendshape animations onto its copies instead (PortalMirror;
+    // decided per copy, PortalRootBones.DecideLinks). Like VRCFury, skins under EditorOnly or under a VRCFury "Delete During
+    // Upload" don't count: VRCFury deletes them before it looks.
     public static bool LinkFindsOtherSkin(SkinnedMeshRenderer wearer, Transform root, Transform rig)
     {
-        bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
+        bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly") || DeletedDuringUpload(x)) return true; return false; }
         var first = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => s.name == wearer.name && (s == wearer || !EditorOnly(s.transform)))
             .OrderBy(s => AnimationUtility.CalculateTransformPath(s.transform, root).Length).FirstOrDefault();
         return first && first != wearer;
+    }
+
+    // a VRCFury component on this object holds a "Delete During Upload" feature (its current single feature, or one in the
+    // older feature list); found by type name, so nothing matches without VRCFury
+    static bool DeletedDuringUpload(Transform t)
+    {
+        const System.Reflection.BindingFlags F = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+        bool Deletes(object f) => f != null && f.GetType().FullName == "VF.Model.Feature.DeleteDuringUpload";
+        foreach (var c in t.GetComponents<Component>())
+        {
+            if (!c || c.GetType().FullName != "VF.Model.VRCFury") continue;
+            var type = c.GetType();
+            if (Deletes(type.GetField("content", F)?.GetValue(c))) return true;
+            var config = type.GetField("config", F)?.GetValue(c);
+            if (config?.GetType().GetField("features", F)?.GetValue(config) is System.Collections.IEnumerable list)
+                foreach (var f in list) if (Deletes(f)) return true;
+        }
+        return false;
     }
 
     public static string Build(GameObject root, string matFolder)
