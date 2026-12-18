@@ -153,8 +153,9 @@ public static class PortalShaderPatch
         return outText;
     }
 
-    // Poiyomi's old Dissolve edge colour (Echo set it on every cut material up to 0.2.4)
-    const string EdgeGlow = "float3(0.3, 0.85, 1.0)";
+    // the lilToon cut's edge colour (lilCustomShaderInsert.lilblock): cyan at full strength, not white like 0.2.4's colour
+    // under this added 5x HDR fade would be
+    const string EdgeGlow = "float3(0.02, 0.7, 1.0)";
 
     // 0.2.4 and older took the material: the cut no longer reads anything from it
     [Obsolete("0.2.5: the cut doesn't depend on the material; use PatchSource(src, out sites)")]
@@ -194,7 +195,7 @@ public static class PortalShaderPatch
     static Shader Patched(Material m, Shader shader, string srcPath, string src, bool rest, out bool restApplied, out string error)
     {
         error = null; restApplied = false;
-        var key = Hash($"{CutVersion}|{srcPath}|{Hash(src)}|{(rest ? "rest" : "")}");
+        var key = Hash($"{CutVersion}|{EdgeGlow}|{srcPath}|{Hash(src)}|{(rest ? "rest" : "")}");
         if (patchedShaders.TryGetValue(key, out var cached) && cached) { restApplied = rest && restKeys.Contains(key); return cached; }
         var name = "Hidden/Locked/PortalPatched/" + key;
         var outPath = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key + ".shader";
