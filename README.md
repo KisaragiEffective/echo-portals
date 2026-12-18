@@ -221,9 +221,10 @@ but they still count toward the performance rank.
   goes through the first orange ring (the contact limit doesn't allow more).
 - Two meshes with the same name under different parents both go through (for example two hair prefabs that both have
   a mesh named `Back`). The second one's copy gets its parent path added, the parts joined with ` - ` (for example
-  `Back (Hair B)`). It gets no VRCFury face link (VRCFury finds meshes by name): its blendshape animations are copied
-  in play mode and at upload instead (VRCFury's native face-tracking link isn't made for it). Two meshes with the same name and the same parent path can't
-  be told apart: the second is left out and named in the report.
+  `Back (Hair B)`). It gets no VRCFury face link (VRCFury finds meshes by name), so its copy doesn't follow that mesh's
+  blendshape animations or face tracking yet: Echo copies the animations at build, but when VRCFury's blendshape
+  optimizer runs it has already removed the copy's blendshapes, and the copy keeps its resting shape. Two meshes with
+  the same name and the same parent path can't be told apart: the second is left out and named in the report.
 - Installing again without deleting `Generated/<avatar name>` leaves numbered material copies behind. They work, but
   they're clutter.
 - Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
