@@ -63,7 +63,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
 
     // Portal off = the blue frame rides your head (PortalMenu.Follow; avatars installed before 0.2.4 get it here, so a new
     // build alone fixes them). Every built clip that moves the blue frame (Portal On; with write defaults off also VRCFury's
-    // off / defaults clip) switches the constraint with it: on pose (frame z < 0) = constraint off and the frame's whole
+    // off / defaults clip) switches the constraint with it: on pose (frame z = -D) = constraint off and the frame's whole
     // local pose back at its portal (the head's pose would otherwise stay on x, y and rotation); off pose = constraint on.
     public static string Follow(GameObject avatar, Transform rig)
     {
@@ -86,7 +86,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         {
             var z = AnimationUtility.GetEditorCurve(clip, zb);
             if (z == null || z.length == 0) continue;
-            bool portalOn = z.Evaluate(0) < 0;
+            bool portalOn = Mathf.Abs(z.Evaluate(0) + PortalBuilder.D) < 1e-3f;   // off = the scene's value (100, or wherever the follow left it)
             var target = PortalBuildClips.Writable(clip, map);
             float end = Mathf.Max(z.keys[z.length - 1].time, 1f / 60f);
             void Put(Type type, string prop, float v) =>
