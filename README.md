@@ -232,7 +232,7 @@ but they still count toward the performance rank.
   portaling (`Portal/Twin/Copy/`), 19 with a clone, 20 with the orange exit alone; at equal length the order in the
   hierarchy decides. Echo copies that mesh's blendshape animations to it at build instead (and, if a blendshape
   optimizer such as VRCFury's removed blendshapes from the copy that its mesh still has, gives the copy its mesh's
-  optimized version, as long as bones and UVs still match), but visemes, eyelids and face tracking don't reach it.
+  optimized version, as long as bones and UVs still match; in play mode, UVs of meshes without Read/Write are not compared), but visemes, eyelids and face tracking don't reach it.
   The install report names these meshes. Each build checks the links once, before VRCFury runs, so a rename or move
   since installing is caught, and a link from an older install that would find the wrong mesh is left out of the
   build (installing again removes it). Renames and moves made later in the build, by VRCFury itself (Armature Link,

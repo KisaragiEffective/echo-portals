@@ -167,10 +167,15 @@ public static partial class PortalMirror
     static bool SameLayout(SkinnedMeshRenderer s, SkinnedMeshRenderer c)
     {
         Mesh a = s.sharedMesh, b = c.sharedMesh;
-        if (a.vertexCount != b.vertexCount || a.subMeshCount != b.subMeshCount || s.bones.Length != c.bones.Length ||
+        Transform[] sb = s.bones, cb = c.bones;   // each .bones call copies the array
+        if (a.vertexCount != b.vertexCount || a.subMeshCount != b.subMeshCount || sb.Length != cb.Length ||
             a.bindposes.Length != b.bindposes.Length) return false;
-        for (int i = 0; i < s.bones.Length; i++)
-            if ((s.bones[i] ? s.bones[i].name : null) != (c.bones[i] ? c.bones[i].name : null)) return false;
+        for (int i = 0; i < sb.Length; i++)
+            if ((sb[i] ? sb[i].name : null) != (cb[i] ? cb[i].name : null)) return false;
+        // In play mode Unity can't read the UVs of a mesh without Read/Write (it logs an error and returns none, so two
+        // unreadable meshes would compare equal). There the UVs are left out, so the play-mode preview matches the common
+        // optimizer case; the upload build runs in edit mode, where the UVs are always compared.
+        if (Application.isPlaying && (!a.isReadable || !b.isReadable)) return true;
         var ua = new List<Vector2>(); var ub = new List<Vector2>();
         a.GetUVs(0, ua); b.GetUVs(0, ub);
         return ua.SequenceEqual(ub);
