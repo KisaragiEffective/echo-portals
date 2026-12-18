@@ -45,7 +45,7 @@ internal sealed class PortalLilToon : IPortalShaderBackend
         {
             var shader = Shader.Find(name);
             if (!shader || !shader.isSupported)
-                throw new InvalidOperationException($"Echo's lilToon shader didn't load ({name}). Check that lilToon is installed and reimport Assets/EchoPortals/Shaders/lilToon.");
+                throw new InvalidOperationException($"Echo's lilToon shader didn't load ({name}). Check that lilToon is installed and reimport Echo Portals' Shaders/lilToon folder (in Assets/EchoPortals or Packages/com.nexrush.echo-portals).");
             // Shader assignment can drop RenderType. Restore only explicit overrides, including
             // Multi's tags. Material.renderQueue reads the effective queue and would lose -1.
             using (var original = new SerializedObject(source))

@@ -87,7 +87,8 @@ ALCOM or VRChat Creator Companion (VCC).
 
 To update a copied install, replace those two folders (and `LICENSE.txt`). **Keep `Assets/EchoPortals/Generated`**.
 An install from 0.1 keeps working after the update. To get the Size slider, Arrows and Clone view on it,
-remove Echo Portals from the avatar and install it again.
+remove Echo Portals from the avatar and install it again. An install from 0.1 with lilToon on a portal part
+(resting or swapped in by a menu) stops the build and asks for that reinstall.
 
 ## Install on your avatar
 

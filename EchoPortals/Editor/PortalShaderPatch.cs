@@ -162,22 +162,25 @@ public static class PortalShaderPatch
             var map = PortalBuildClips.MapFor(avatar);
             var root = avatar.transform;
             var bodies = new HashSet<string>();
+            var rig = root.Find(PortalBuilder.RigName);
             bool hasLilToon = false;
             foreach (var s in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 if (!s.rootBone || (s.rootBone.name != "FrameA" && s.rootBone.name != "FrameB")) continue;
                 var path = AnimationUtility.CalculateTransformPath(s.transform, root);
                 bodies.Add(path);
+                // only Echo's own frames: an unrelated bone that happens to be called FrameA/FrameB isn't a portal body
+                bool inRig = rig && s.rootBone.IsChildOf(rig);
                 // A later build step could have replaced a resting slot after swap conversion.
                 var mats = s.sharedMaterials;
                 for (int i = 0; i < mats.Length; i++)
                 {
                     var m = mats[i];
-                    if (!PortalShaders.LilToon.Recognizes(m)) continue;
+                    if (!PortalShaders.LilToon.Recognizes(m) || !inRig) continue;
                     hasLilToon = true;
                     if (PortalShaders.Cut(m) == null)
                         throw new Exception($"uncut lilToon material '{m.name}' on {path}, slot {i}, resting: " +
-                            (PortalSwapBuild.Why(m) ?? "the portal cut is missing after material conversion. Check the build steps and reimport Assets/EchoPortals/Shaders/lilToon."));
+                            (PortalSwapBuild.Why(m) ?? "the portal cut is missing after material conversion. Check the build steps and reimport Echo Portals' Shaders/lilToon folder (in Assets/EchoPortals or Packages/com.nexrush.echo-portals)."));
                 }
             }
             var uncut = new HashSet<string>();
