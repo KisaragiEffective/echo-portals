@@ -31,7 +31,6 @@ public static class PortalSwapBuild
     static readonly Dictionary<Material, Material> copyVariants = new Dictionary<Material, Material>();
     static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();   // cache file -> its source this build
     static readonly Dictionary<Material, string> why = new Dictionary<Material, string>();
-    static readonly List<string> ownDissolve = new List<string>();
 
     // why a material couldn't be cut in the last build (for the shader patch step's error), or null
     public static string Why(Material m) => m != null && why.TryGetValue(m, out var w) ? w : null;
@@ -60,7 +59,7 @@ public static class PortalSwapBuild
 
     public static string Apply(GameObject avatar)
     {
-        cuts.Clear(); copyVariants.Clear(); pathOwner.Clear(); why.Clear(); ownDissolve.Clear();
+        cuts.Clear(); copyVariants.Clear(); pathOwner.Clear(); why.Clear();
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
@@ -182,7 +181,6 @@ public static class PortalSwapBuild
                 $"The cut needs {PortalShaders.Names}. " + string.Join("; ", failed.Distinct().Take(6)) + (failed.Distinct().Count() > 6 ? $" (+{failed.Distinct().Count() - 6} more)" : ""));
         int rewired = PortalBuildClips.Rewire(d, map);
         AssetDatabase.SaveAssets();
-        if (ownDissolve.Count > 0) Debug.LogWarning("[Portal] " + PortalBuilder.OwnDissolveWarning(ownDissolve));
         return $"[Portal] swaps: {restSlots} resting slots + {keys} swap keys converted to cut materials ({cuts.Values.Count(c => c)} materials), " +
                $"{copySlots} copy slots + {copyCurves} copy swap curves set in {clipsTouched} clips, {rewired} motions rewired" +
                (synced.Count > 0 ? "\n  copy slots set: " + string.Join("\n  ", synced) : "");
@@ -219,7 +217,7 @@ public static class PortalSwapBuild
         try
         {
             if (variant) backend.MakeCopyVariant(src, tmp, atBuild: true);
-            else if (!PortalShaders.TryEnableCut(backend, tmp, new CutContext(CutStage.BuildSwap, src, ownDissolve)) || !backend.IsCut(tmp))
+            else if (!PortalShaders.TryEnableCut(backend, tmp, new CutContext(CutStage.BuildSwap, src)) || !backend.IsCut(tmp))
                 throw new Exception("the cut settings didn't stick");
 
             var folder = variant ? Folder + "/Copy" : Folder;

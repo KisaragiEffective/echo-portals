@@ -95,48 +95,37 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         if (context.Stage != CutStage.BuildSwap) KeepRenameSuffix(context.Source, copy);
     }
 
-    static bool HasDissolve(Material m) => m.HasProperty("_EnableDissolve") && m.HasProperty("_DissolveP2PWorldLocal");
     static Shader UnlitReplacement() => Shader.Find(".poiyomi/Old Versions/10.0/Poiyomi Pro") ?? Shader.Find(".poiyomi/Poiyomi Toon");
 
+    // Any Poiyomi (the build adds the cut to its locked shader). The material's own Dissolve, render mode and queue stay.
     public bool CanCut(Material unlocked, CutContext context)
     {
         if (Locked(unlocked)) return false;
         if (context.Stage == CutStage.BuildSwap)
         {
-            if (!HasDissolve(unlocked) || !unlocked.HasProperty("_SphericalDissolveRadius"))
-                throw new Exception($"its shader {unlocked.shader.name} has no Poiyomi point-to-point Dissolve");
+            if (!Recognizes(unlocked)) throw new Exception($"its shader {unlocked.shader.name} isn't Poiyomi");
             return true;
         }
-        return HasDissolve(unlocked) || (context.Stage == CutStage.Body && context.Source.shader.name == "Unlit/Color" && UnlitReplacement() != null);
+        return Recognizes(unlocked) || (context.Stage == CutStage.Body && context.Source.shader.name == "Unlit/Color" && UnlitReplacement() != null);
     }
 
     public void EnableCut(Material c, CutContext context)
     {
         var m = context.Source;
-        if (context.Stage == CutStage.Body && !HasDissolve(c))
+        if (context.Stage == CutStage.Body && !Recognizes(c))
         {
             // An upper lash on plain Unlit colour, for example: use Poiyomi with Shading off.
             var col = m.GetColor("_Color"); int q = m.renderQueue;
             c.shader = UnlitReplacement();
             c.SetColor("_Color", col); c.SetFloat("_ShadingEnabled", 0);
-            Dissolve(c); c.renderQueue = q;
-            SetSide(c, copy: false);
-            return;
+            c.renderQueue = q;
         }
-        if (context.Conflicts != null && c.HasProperty("_EnableDissolve") && c.GetFloat("_EnableDissolve") > 0.5f) context.Conflicts.Add(m.name);
-        Dissolve(c);
         SetSide(c, copy: false);
-        if (context.Stage == CutStage.BuildSwap)
-        {
-            if (c.HasProperty("_SphericalDissolveInvert")) c.SetFloat("_SphericalDissolveInvert", 0);   // wearer side
-            EditorUtility.SetDirty(c);
-        }
     }
 
     public void MakeCopyVariant(Material wearer, Material copy, bool atBuild)
     {
         if (!atBuild) KeepRenameSuffix(wearer, copy);
-        if (copy.HasProperty("_SphericalDissolveInvert")) copy.SetFloat("_SphericalDissolveInvert", 1);
         SetSide(copy, copy: true);
         // Viewers with shaders blocked get the fallback shader, which ignores the cut.
         copy.SetOverrideTag("VRCFallback", "Hidden");
