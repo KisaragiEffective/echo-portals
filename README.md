@@ -180,6 +180,11 @@ Poiyomi Toon 9.x and 10, and Pro 10 and 11. Echo Portals is not affiliated with 
 
 In edit mode the Poiyomi parts aren't cut (nothing is locked yet); enter play mode to see the cut.
 
+Poiyomi features in local space (local UVs, a dissolve in local space, an emission scroll) stay on your body as
+before installing: the build gives each portal mesh its rest position (the pose in the scene) as an extra UV channel
+(UV4). That position is fixed, so blendshapes and vertex offsets don't move it. A mesh that already uses UV4 keeps the
+portal's space there, and the check lists it (LOCAL-SPACE).
+
 ### Updating from 0.2.4 or older
 
 Installs from 0.2.4 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's copies of your materials had their

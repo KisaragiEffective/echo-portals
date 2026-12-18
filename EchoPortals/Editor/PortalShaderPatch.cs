@@ -76,8 +76,45 @@ public static class PortalShaderPatch
 
     // Poiyomi's locked shader with the cut in every fragment program; throws (naming the program) if a program with a
     // fragment entry doesn't match exactly once
-    public static string PatchSource(string src, out int sites)
+    public static string PatchSource(string src, out int sites) => PatchSource(src, false, out sites, out _);
+
+    // ---- rest pose (local-space features follow the body) ----
+    // A portal body's object space is its frame, so Poiyomi's local-space features (local UVs, a local dissolve, emission
+    // scroll, ...) would slide over the body as the frame moves. PortalRestPose bakes each body's rest position (in its
+    // original root bone's space) into mesh UV4; with rest, the shader reads that as poiMesh.localPos. The cut keeps
+    // i.localPos. Guarded where Poiyomi itself uses TEXCOORD4 (motion vectors, tessellation). All or nothing per shader:
+    // restApplied = false if any program that sets poiMesh.localPos lacks one of the anchors.
+    const string RestGuard = "#if !defined(POI_PASS_MOTION_VECTORS) && !defined(POI_TESSELLATED)";
+    static readonly Regex AppData = new Regex(@"struct appdata\s*\{.*?\n([ \t]*)\};", RegexOptions.Singleline);
+    static readonly Regex VertexOutRx = new Regex(@"struct VertexOut\s*\{(.*?)\n([ \t]*)\};", RegexOptions.Singleline);
+    static readonly Regex VertLocal = new Regex(@"(?m)^([ \t]*)o\.localPos = v\.vertex;[^\n]*$");
+    static readonly Regex FragLocal = new Regex(@"(?m)^([ \t]*)poiMesh\.localPos = i\.localPos\.xyz;[^\n]*$");
+
+    static string RestProgram(string body)
     {
+        if (FragLocal.Matches(body).Count != 1 || VertLocal.Matches(body).Count != 1 || AppData.Matches(body).Count != 1 || VertexOutRx.Matches(body).Count != 1) return null;
+        var vo = VertexOutRx.Match(body);
+        var used = new HashSet<int>(Regex.Matches(vo.Groups[1].Value, @"TEXCOORD(\d+)|_COORDS\(\s*(\d+)\s*\)").Cast<Match>()
+            .Select(x => int.Parse(x.Groups[1].Success ? x.Groups[1].Value : x.Groups[2].Value)));
+        int n = 15; while (used.Contains(n)) n++;
+        string Guarded(string ind, string line) => "\n" + RestGuard + "\n" + ind + line + "\n#endif";
+        body = AppData.Replace(body, a => a.Value.Substring(0, a.Value.Length - a.Groups[1].Length - 2) + Guarded(a.Groups[1].Value + "\t", "float3 echoRest : TEXCOORD4;") + "\n" + a.Groups[1].Value + "};", 1);
+        body = VertexOutRx.Replace(body, a => a.Value.Substring(0, a.Value.Length - a.Groups[2].Length - 2) + Guarded(a.Groups[2].Value + "\t", $"float3 echoRest : TEXCOORD{n};") + "\n" + a.Groups[2].Value + "};", 1);
+        body = VertLocal.Replace(body, a => a.Value + Guarded(a.Groups[1].Value, "o.echoRest = v.echoRest;"), 1);
+        body = FragLocal.Replace(body, a => a.Value + Guarded(a.Groups[1].Value, "poiMesh.localPos = i.echoRest; " + RestMarker), 1);
+        return body;
+    }
+    public const string RestMarker = "// EchoPortals rest";
+
+    public static string PatchSource(string src, bool rest, out int sites, out bool restApplied)
+    {
+        if (rest)
+        {
+            // every program that sets poiMesh.localPos must take the rest edits, or none does
+            var bodies = ProgramRx.Matches(src).Cast<Match>().Select(x => x.Groups[3].Value).Where(b => FragPragma.IsMatch(b) && FragLocal.IsMatch(b)).ToList();
+            rest = bodies.Count > 0 && bodies.All(b => RestProgram(b) != null);
+        }
+        restApplied = rest;
         int n = 0, glows = 0, programs = 0;
         var outText = ProgramRx.Replace(src, mm =>
         {
@@ -89,6 +126,7 @@ public static class PortalShaderPatch
             if (pragmas != 1 || entries != 1)
                 throw new Exception($"Echo Portals doesn't recognise this Poiyomi version: program {programs} has {pragmas} fragment pragma(s) and {entries} frag(VertexOut i) entr{(entries == 1 ? "y" : "ies")}");
             var ind = mm.Groups[1].Value + "\t";
+            if (rest && FragLocal.IsMatch(body)) body = RestProgram(body);
             body = FragEntry.Replace(body, f => f.Value + "\n" + ind + "\tfloat echoPortalEdge = EchoPortalClip(i.localPos.xyz); " + CutMarker, 1);
             n++;
             body = FinalReturn.Replace(body, r =>
@@ -124,8 +162,9 @@ public static class PortalShaderPatch
 
     static readonly Dictionary<string, Shader> patchedShaders = new Dictionary<string, Shader>();
 
-    // the patched shader for a locked portal material (one per locked source)
-    public static Shader PatchedShader(Material m)
+    // the patched shader for a locked portal material (one per locked source, with or without the rest pose)
+    public static Shader PatchedShader(Material m) => PatchedShader(m, false);
+    public static Shader PatchedShader(Material m, bool rest)
     {
         var shader = m.shader;
         if (shader.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal)) return shader;
@@ -139,24 +178,42 @@ public static class PortalShaderPatch
             throw new Exception($"material '{m.name}' is still cut by Poiyomi's Dissolve (made by Echo Portals 0.2.4 or older) and wasn't upgraded. " +
                                 "Select the avatar and use Tools > Echo Portals > Upgrade materials, or remove Echo Portals and install it again.");
         if (src.Contains(CutMarker)) return shader;
-        var key6 = Hash($"{CutVersion}|{srcPath}|{Hash(src)}");
-        if (patchedShaders.TryGetValue(key6, out var cached6) && cached6) return cached6;
-        var name6 = "Hidden/Locked/PortalPatched/" + key6;
-        var outPath6 = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key6 + ".shader";
-        var have = AssetDatabase.LoadAssetAtPath<Shader>(outPath6);
+        // VRCFury's SPS patch rewrote the vertex input: leave it alone (the cut itself only edits the fragment side)
+        if (rest && (src.Contains("_SPS_Bake") || shader.name.StartsWith("Hidden/Locked/SPSPatched/", StringComparison.Ordinal)))
+        { PortalRestPose.Note($"{m.name}: SPS-patched shader, local-space features follow the portal frame"); rest = false; }
+        var have = Patched(m, shader, srcPath, src, rest, out bool restApplied, out string error);
+        if (rest && (!have || !restApplied))
+        {
+            PortalRestPose.Note($"{m.name}: {(have ? "this Poiyomi version has no rest-pose anchors" : "the rest-pose variant didn't compile (" + error + ")")}, local-space features follow the portal frame");
+            have = Patched(m, shader, srcPath, src, false, out _, out error);
+        }
+        return have ? have : throw new Exception(error);
+    }
+
+    // null (and error) if the patched shader doesn't compile
+    static Shader Patched(Material m, Shader shader, string srcPath, string src, bool rest, out bool restApplied, out string error)
+    {
+        error = null; restApplied = false;
+        var key = Hash($"{CutVersion}|{srcPath}|{Hash(src)}|{(rest ? "rest" : "")}");
+        if (patchedShaders.TryGetValue(key, out var cached) && cached) { restApplied = rest && restKeys.Contains(key); return cached; }
+        var name = "Hidden/Locked/PortalPatched/" + key;
+        var outPath = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key + ".shader";
+        var text = PatchSource(src, rest, out int sites, out restApplied);
+        var have = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
         if (!have || ShaderUtil.ShaderHasError(have))
         {
-            var text = PatchSource(src, out int sites);
-            text = Regex.Replace(text, @"^(\s*Shader\s+)""[^""]*""", $"$1\"{name6}\"", RegexOptions.None, TimeSpan.FromSeconds(5));
-            System.IO.File.WriteAllText(outPath6, text);
-            AssetDatabase.ImportAsset(outPath6, ImportAssetOptions.ForceSynchronousImport);
-            have = AssetDatabase.LoadAssetAtPath<Shader>(outPath6);
-            if (!have) throw new Exception($"patched shader didn't import: {outPath6}");
-            if (!Compiles(have, m)) throw new Exception($"patched shader has errors: {outPath6} ({sites} fragment programs): {FirstError(have)}");
-            Debug.Log($"[Portal] patched {shader.name} -> {name6} ({sites} fragment programs)");
+            text = Regex.Replace(text, @"^(\s*Shader\s+)""[^""]*""", $"$1\"{name}\"", RegexOptions.None, TimeSpan.FromSeconds(5));
+            System.IO.File.WriteAllText(outPath, text);
+            AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceSynchronousImport);
+            have = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
+            if (!have) { error = $"patched shader didn't import: {outPath}"; return null; }
+            if (!Compiles(have, m)) { error = $"patched shader has errors: {outPath} ({sites} fragment programs): {FirstError(have)}"; return null; }
+            Debug.Log($"[Portal] patched {shader.name} -> {name} ({sites} fragment programs{(restApplied ? ", rest pose" : "")})");
         }
-        return patchedShaders[key6] = have;
+        if (restApplied) restKeys.Add(key);
+        return patchedShaders[key] = have;
     }
+    static readonly HashSet<string> restKeys = new HashSet<string>();
 
     // compile every pass for the material's keywords now (import alone compiles nothing), then ask for errors
     static bool Compiles(Shader s, Material like)
@@ -280,6 +337,129 @@ public sealed class PortalShaderPatchBuild : IVRCSDKPreprocessAvatarCallback
             // never upload a portal avatar whose cut doesn't work
             PortalLog.Failed("shader patch", e);
             return false;
+        }
+    }
+}
+
+// Rest pose for Poiyomi's local-space features (PortalShaderPatch.RestProgram). Before install a body's local space was
+// its own root bone (usually the hips); on a portal body it is the portal frame, so local UVs, a local dissolve or an
+// emission scroll in local space would slide over the body. After every other tool ran (optimizers included, so nothing
+// strips the channel), each portal body that wears a Poiyomi cut gets its edit-pose position, in its ORIGINAL root bone's
+// space, as mesh UV4, on the wearer and every copy of it. Materials whose every body is baked get the rest-pose variant.
+// Limits: the rest pose is fixed (blendshapes and vertex offsets aren't followed); a mesh that already uses UV4 is left out.
+public static class PortalRestPose
+{
+    public const string Folder = PortalPaths.BuildCache + "/Meshes";
+    static readonly HashSet<Material> restOk = new HashSet<Material>();
+    static readonly List<string> notes = new List<string>();
+    static GameObject owner;
+
+    public static bool Wants(Material m) => m && restOk.Contains(m);
+    internal static void Note(string s) { if (!notes.Contains(s)) notes.Add(s); }
+    // what the last build of this avatar left in frame space (for the check)
+    public static IReadOnlyList<string> NotesFor(GameObject avatar) => owner && owner == avatar ? notes : (IReadOnlyList<string>)Array.Empty<string>();
+
+    static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) || ch == '/' ? '_' : ch));
+
+    // rest positions of a skin's vertices in space's position and rotation (a skinned mesh's local space has no scale)
+    public static List<Vector3> RestPositions(SkinnedMeshRenderer skin, Transform space)
+    {
+        var tmp = new Mesh();
+        try
+        {
+            skin.BakeMesh(tmp, true);
+            var toWorld = skin.transform.localToWorldMatrix;
+            var toSpace = Matrix4x4.TRS(space.position, space.rotation, Vector3.one).inverse * toWorld;
+            return tmp.vertices.Select(v => toSpace.MultiplyPoint3x4(v)).ToList();
+        }
+        finally { UnityEngine.Object.DestroyImmediate(tmp); }
+    }
+
+    public static string Apply(GameObject avatar)
+    {
+        owner = avatar; restOk.Clear(); notes.Clear();
+        var root = avatar.transform;
+        var rig = root.Find(PortalBuilder.RigName);
+        if (!rig) return "no rig";
+        string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root);
+        bool Poi(Material m) => m && PortalShaders.Cut(m) == PortalShaders.Poiyomi;
+        var bodies = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => s.rootBone && (s.rootBone.name == "FrameA" || s.rootBone.name == "FrameB") && s.rootBone.IsChildOf(rig)).ToList();
+        var wearers = bodies.Where(s => !s.transform.IsChildOf(rig) && s.rootBone.name == "FrameA").ToList();
+        var copiesOf = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearers, root);
+        var recorded = PortalLegacy.RecordedRootBones(avatar);
+        var anim = avatar.GetComponent<Animator>();
+        var hips = anim && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+        var baked = new HashSet<Renderer>();
+        int meshes = 0;
+        foreach (var w in wearers)
+        {
+            var all = new List<SkinnedMeshRenderer> { w };
+            if (copiesOf.TryGetValue(w, out var cs)) all.AddRange(cs);
+            if (!all.Any(r => r.sharedMaterials.Any(Poi)) || !w.sharedMesh) continue;
+            var path = P(w.transform);
+            var mesh = w.sharedMesh;
+            if (mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord4)) { Note($"{path}: its mesh already uses UV4"); continue; }
+            if (Application.isPlaying && !mesh.isReadable) { Note($"{path}: mesh without Read/Write (play mode only; uploads bake it)"); continue; }
+            var space = recorded.TryGetValue(path, out var rb) && root.Find(rb) is Transform t ? t : hips;
+            if (!space) { Note($"{path}: no original root bone"); continue; }
+            var rest = RestPositions(w, space);
+            var made = new Dictionary<Mesh, Mesh>();
+            foreach (var r in all.Where(r => r.sharedMesh))
+            {
+                var m = r.sharedMesh;
+                if (m.vertexCount != rest.Count || m.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord4)) { Note($"{P(r.transform)}: its mesh differs from its wearer's"); continue; }
+                if (!made.TryGetValue(m, out var b))
+                {
+                    b = UnityEngine.Object.Instantiate(m); b.name = m.name;
+                    b.SetUVs(4, rest);
+                    PortalPaths.Ensure(Folder);
+                    // a fresh asset each build: a mesh asset already loaded in the editor keeps drawing its old vertex
+                    // data when it is overwritten in place (CopySerialized), so the last build's file is replaced
+                    var file = $"{Folder}/{Safe(avatar.name.Replace("(Clone)", "").Trim())} {Safe(path)} {made.Count}.asset";
+                    if (AssetDatabase.LoadAssetAtPath<Mesh>(file)) AssetDatabase.DeleteAsset(file);
+                    AssetDatabase.CreateAsset(b, file);
+                    made[m] = b; meshes++;
+                }
+                r.sharedMesh = b;
+                baked.Add(r);
+            }
+        }
+        // a material gets the rest variant only if every body that can wear it (now or by a menu swap) has the channel
+        var on = new Dictionary<Material, List<Renderer>>();
+        void Add(Material m, Renderer r) { if (!Poi(m)) return; if (!on.TryGetValue(m, out var l)) on[m] = l = new List<Renderer>(); l.Add(r); }
+        foreach (var r in bodies) foreach (var m in r.sharedMaterials) Add(m, r);
+        var d = avatar.GetComponent<VRCAvatarDescriptor>();
+        if (d)
+            foreach (var clip in PortalBuildClips.Clips(d))
+                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
+                {
+                    var t = root.Find(b.path); var r = t ? t.GetComponent<SkinnedMeshRenderer>() : null;
+                    if (!r || !bodies.Contains(r)) continue;
+                    foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m) Add(m, r);
+                }
+        foreach (var kv in on) if (kv.Value.All(baked.Contains)) restOk.Add(kv.Key);
+        var left = on.Keys.Where(m => !restOk.Contains(m)).Select(m => m.name).Distinct().ToList();
+        if (left.Count > 0) Note($"not every body wearing {string.Join(", ", left.Take(6))}{(left.Count > 6 ? $" (+{left.Count - 6})" : "")} has the rest pose");
+        AssetDatabase.SaveAssets();
+        return $"[Portal] rest pose: {baked.Count} portal bodies on {meshes} baked meshes (UV4), {restOk.Count} Poiyomi materials read it" +
+               (notes.Count > 0 ? "; local-space features follow the portal frame for: " + string.Join("; ", notes) : "");
+    }
+}
+
+public sealed class PortalRestPoseBuild : IVRCSDKPreprocessAvatarCallback
+{
+    public int callbackOrder => 99840;   // after VRCFury, NDMF and its optimizers, the mirror (99800); before the shader patch (99850)
+
+    public bool OnPreprocessAvatar(GameObject avatar)
+    {
+        if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        try { Debug.Log(PortalRestPose.Apply(avatar)); return true; }
+        catch (Exception e)
+        {
+            // the rest pose is a nicety: never stop a build for it (the cut doesn't use it)
+            Debug.LogWarning("[Portal] WARNING rest pose skipped, local-space Poiyomi features follow the portal frame: " + e.Message);
+            return true;
         }
     }
 }

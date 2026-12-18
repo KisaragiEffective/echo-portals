@@ -144,7 +144,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
             if (!PortalThry.Lock(src) || !Locked(src))
                 throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
         }
-        var shader = PortalShaderPatch.PatchedShader(src);
+        var shader = PortalShaderPatch.PatchedShader(src, PortalRestPose.Wants(m));
         if (shader == src.shader) return src;
         var c = PortalBuildClips.Reuse(src, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
         c.shader = shader;
@@ -261,7 +261,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 // as they are); Tools > Echo Portals > Upgrade materials does it in place on Echo's own install files.
 public static class PortalLegacy
 {
-    [Serializable] class Skin { public string path; public string[] mats; }
+    [Serializable] class Skin { public string path; public string[] mats; public string rootBone; }
     [Serializable] class Record { public string avatar; public List<Skin> skins = new List<Skin>(); }
 
     const string Folder = PortalPaths.BuildCache + "/Upgrade";
@@ -560,6 +560,23 @@ public static class PortalLegacy
     // legacy copies still on this avatar (renderers; for the check)
     public static int Count(GameObject avatar) =>
         avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(IsLegacy).Distinct().Count();
+
+    // skin path -> the root bone path it had before install, from this avatar's install record (found by avatar name)
+    internal static Dictionary<string, string> RecordedRootBones(GameObject avatar)
+    {
+        var name = avatar.name.Replace("(Clone)", "").Trim();
+        var map = new Dictionary<string, string>();
+        if (!AssetDatabase.IsValidFolder(PortalPaths.Generated)) return map;
+        foreach (var work in AssetDatabase.GetSubFolders(PortalPaths.Generated))
+        {
+            var path = work + "/install-record.json";
+            Record rec = null;
+            try { if (System.IO.File.Exists(path)) rec = JsonUtility.FromJson<Record>(System.IO.File.ReadAllText(path)); } catch { }
+            if (rec == null || rec.avatar != name) continue;
+            foreach (var s in rec.skins) if (!string.IsNullOrEmpty(s.rootBone) && !map.ContainsKey(s.path)) map[s.path] = s.rootBone;
+        }
+        return map;
+    }
 
     // legacy copies among the install files of this avatar (found by the avatar name in each install record), for the
     // play-mode check: by then the build has swapped them for upgraded copies on the avatar itself

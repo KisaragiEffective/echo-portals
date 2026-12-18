@@ -136,6 +136,8 @@ public static class PortalCheck
         var cutOff = PortalRootBones.CutButNotBodies(avatar);
         if (cutOff.Count > 0) sb.AppendLine($"WARNING CUT MATERIAL OFF THE FRAME ({cutOff.Count}): these meshes wear a portal material but aren't portal bodies (another tool changed their root bone?): {string.Join(", ", cutOff)}");
         foreach (var note in PortalRootBones.NotesFor(avatar)) sb.AppendLine("last build: " + note);
+        var local = PortalRestPose.NotesFor(avatar);
+        if (local.Count > 0) sb.AppendLine($"LOCAL-SPACE ({local.Count}): Poiyomi features in local space (local UVs, a local dissolve, ...) follow the portal frame instead of the body here: {string.Join("; ", local)}");
 
         // dead curves caused by the portal: (a) a copy curve whose property is gone on the copy while the wearer's twin is
         // live; (b) a Thry renamed property (<prop>_<suffix>, tag 2) whose suffix no longer matches the material's (a copy named
