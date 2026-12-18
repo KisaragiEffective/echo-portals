@@ -1,6 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using UnityEditor;
 using UnityEngine;
 
 // Thry's shader optimizer (ships with Poiyomi), called by reflection so the project still compiles without Poiyomi.
@@ -11,11 +13,9 @@ public static class PortalThry
         .Select(a => a.GetType("Thry.ThryEditor.ShaderOptimizer", false)).FirstOrDefault(t => t != null)
         ?? throw new InvalidOperationException("Poiyomi's shader optimizer (Thry) wasn't found: install Poiyomi"));
 
-    public static bool Lock(Material m) => Call("LockMaterials", m);
-    public static bool Unlock(Material m) => Call("UnlockMaterials", m);
-
-    static bool Call(string name, Material m)
+    public static bool Lock(Material m)
     {
+        const string name = "LockMaterials";
         var method = Optimizer.GetMethods(BindingFlags.Public | BindingFlags.Static)
             .Where(x => x.Name == name && x.GetParameters().Length > 0 && x.GetParameters()[0].ParameterType.IsAssignableFrom(typeof(Material[]))
                         && x.GetParameters().Skip(1).All(p => p.IsOptional))
@@ -26,5 +26,72 @@ public static class PortalThry
         try { result = method.Invoke(null, args); }
         catch (TargetInvocationException e) when (e.InnerException != null) { throw e.InnerException; }
         return !(result is bool b) || b;
+    }
+
+    // Echo owns the copy only. Thry 2.68 deletes the locked shader's entire directory
+    // on unlock if the copy has no AllLockedGUIDS. Never release a shared shader here.
+    public static bool Unlock(Material copy)
+    {
+        var guid = copy.GetTag("OriginalShaderGUID", false, "");
+        var path = string.IsNullOrEmpty(guid) ? "" : AssetDatabase.GUIDToAssetPath(guid);
+        var original = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<Shader>(path);
+        if (!original)
+        {
+            var name = copy.GetTag("OriginalShader", false, "");
+            if (!string.IsNullOrEmpty(name)) original = Shader.Find(name);
+        }
+        if (!original || original.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)) return false;
+
+        // Capture the values on the locked shader before switching. Thry renames
+        // animated properties, except for built-ins that it duplicates instead.
+        var suffix = copy.GetTag("thry_locked_rename_suffix", false, "");
+        if (string.IsNullOrEmpty(suffix))
+            suffix = (string)Optimizer.GetMethod("GetRenamedPropertySuffix").Invoke(null, new object[] { copy });
+        suffix = "_" + suffix;
+        var duplicated = (HashSet<string>)Optimizer.GetField("IllegalPropertyRenames").GetValue(null);
+        var renamed = MaterialEditor.GetMaterialProperties(new UnityEngine.Object[] { copy })
+            .Where(p => p != null && p.name.EndsWith(suffix, StringComparison.Ordinal)).ToArray();
+        var queue = copy.renderQueue;
+        var renderType = copy.GetTag("RenderType", false, "");
+        var keywords = copy.GetTag("OriginalKeywords", false, string.Join(" ", copy.shaderKeywords));
+        copy.shader = original;
+        copy.renderQueue = queue;
+        copy.SetOverrideTag("RenderType", renderType);
+        copy.shaderKeywords = keywords.Split(' ');
+        copy.SetOverrideTag("AllLockedGUIDS", "");
+        copy.SetOverrideTag("thry_locked_rename_suffix", "");
+        if (copy.HasProperty("_ShaderOptimizerEnabled")) copy.SetFloat("_ShaderOptimizerEnabled", 0);
+
+        foreach (var tex in copy.GetTexturePropertyNames())
+        {
+            var tag = "_stripped_tex_" + tex;
+            var id = copy.GetTag(tag, false, "");
+            if (string.IsNullOrWhiteSpace(id)) continue;
+            copy.SetTexture(tex, AssetDatabase.LoadAssetAtPath<Texture>(AssetDatabase.GUIDToAssetPath(id)));
+            copy.SetOverrideTag(tag, "");
+        }
+        foreach (var p in renamed)
+        {
+            var key = p.name.Substring(0, p.name.Length - suffix.Length);
+            if (!copy.HasProperty(key) || copy.GetTag(key + "Animated", false, "") != "2" ||
+                key.EndsWith("UV", StringComparison.Ordinal) || key.EndsWith("Pan", StringComparison.Ordinal) ||
+                duplicated.Contains(key)) continue;
+            switch (p.type)
+            {
+                case MaterialProperty.PropType.Color: copy.SetColor(key, p.colorValue); break;
+                case MaterialProperty.PropType.Vector: copy.SetVector(key, p.vectorValue); break;
+                case MaterialProperty.PropType.Float:
+                case MaterialProperty.PropType.Range: copy.SetFloat(key, p.floatValue); break;
+                case MaterialProperty.PropType.Int: copy.SetInteger(key, p.intValue); break;
+                case MaterialProperty.PropType.Texture:
+                    copy.SetTexture(key, p.textureValue);
+                    var st = p.textureScaleAndOffset;
+                    copy.SetTextureScale(key, new Vector2(st.x, st.y));
+                    copy.SetTextureOffset(key, new Vector2(st.z, st.w));
+                    break;
+            }
+        }
+        EditorUtility.SetDirty(copy);
+        return true;
     }
 }

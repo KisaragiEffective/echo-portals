@@ -19,17 +19,23 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public bool Inverted(Material m, bool checkProperty = true) =>
         (!checkProperty || m.HasProperty("_SphericalDissolveInvert")) && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
 
-    static bool Locked(Material m) => m.shader && m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal);
+    internal static bool Locked(Material m) => m.shader && m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal);
 
     public bool CopyAssetOnInstall => true;
 
-    public Material NewBuildCopy(Material source)
+    internal static Material DetachedCopy(Material source)
     {
-        // Flatten variants (Thry skips them) and detach the shared shader list before import.
-        // Otherwise unlocking a copy could edit the original.
+        // Flatten variants and detach before import so Thry's duplicate tracking
+        // cannot add the copy to the original material's list of shader users.
         var tmp = UnityEngine.Object.Instantiate(source);
         if (tmp.parent) tmp.parent = null;
         tmp.SetOverrideTag("AllLockedGUIDS", "");
+        return tmp;
+    }
+
+    public Material NewBuildCopy(Material source)
+    {
+        var tmp = DetachedCopy(source);
         KeepRenameSuffix(source, tmp);
         return tmp;
     }
@@ -37,11 +43,8 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public void PrepareCut(Material copy, CutContext context)
     {
         if (context.Stage != CutStage.BuildSwap) KeepRenameSuffix(context.Source, copy);
-        if (Locked(copy))
-        {
-            PortalThry.Unlock(copy);
-            if (context.Stage == CutStage.BuildSwap && Locked(copy)) throw new Exception("Poiyomi couldn't unlock a copy of it");
-        }
+        if (Locked(copy) && !PortalThry.Unlock(copy) && context.Stage == CutStage.BuildSwap)
+            throw new Exception("Poiyomi couldn't unlock a copy of it");
     }
 
     static bool HasDissolve(Material m) => m.HasProperty("_EnableDissolve") && m.HasProperty("_DissolveP2PWorldLocal");
@@ -49,6 +52,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 
     public bool CanCut(Material unlocked, CutContext context)
     {
+        if (Locked(unlocked)) return false;
         if (context.Stage == CutStage.BuildSwap)
         {
             if (!HasDissolve(unlocked) || !unlocked.HasProperty("_SphericalDissolveRadius"))
@@ -81,8 +85,9 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 
     public void MakeCopyVariant(Material wearer, Material copy, bool atBuild)
     {
-        if (Locked(copy)) PortalThry.Unlock(copy);
         if (!atBuild) KeepRenameSuffix(wearer, copy);
+        if (Locked(copy) && !PortalThry.Unlock(copy))
+            throw new Exception($"Couldn't find the original shader for '{wearer.name}'");
         if (copy.HasProperty("_SphericalDissolveInvert")) copy.SetFloat("_SphericalDissolveInvert", 1);
         // Viewers with shaders blocked get the fallback shader, which ignores the cut.
         copy.SetOverrideTag("VRCFallback", "Hidden");

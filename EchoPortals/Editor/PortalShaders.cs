@@ -78,8 +78,10 @@ internal static class PortalShaders
     // wearer's asset path, including when splitting copies on a legacy rig.
     public static bool CopyForInstall(IPortalShaderBackend backend, Material source, string assetPath, string path)
     {
-        if (backend.CopyAssetOnInstall && assetPath != null) return AssetDatabase.CopyAsset(assetPath, path);
-        AssetDatabase.CreateAsset(new Material(source), path);
+        if (backend == Poiyomi && PortalPoiyomi.Locked(source))
+            AssetDatabase.CreateAsset(PortalPoiyomi.DetachedCopy(source), path);
+        else if (backend.CopyAssetOnInstall && assetPath != null) return AssetDatabase.CopyAsset(assetPath, path);
+        else AssetDatabase.CreateAsset(new Material(source), path);
         return true;
     }
 
