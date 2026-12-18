@@ -212,14 +212,16 @@ but they still count toward the performance rank.
 - One way at a time: in through blue, out through orange (*Swap direction* turns them around). With full portaling
   added, the orange ring also takes you back out of the blue one, but only one ring works at a time.
 - Extra orange exits don't follow *Swap direction*.
-- Other people see you by your portal meshes' bounds (VRChat ignores Update When Offscreen for them). With the portal
-  off, the bounds ride your head, so you're always visible (before 0.2.4 you were invisible to others with the portal
-  off; a new upload fixes that, no reinstall needed). With the portal on, the bounds are a 50 m cube around the blue
-  ring: walk more than 25 m away from it with the portal still on and others stop seeing you until you switch it off.
-  The copies, clone and twin are seen up to 25 m from their own ring. The big cube means people near you draw you even
-  when you're behind them.
-- Poiyomi SDF face shading (Lighting mode SDF) follows your head while the portal is off: the installer turns its
-  forward / left directions into the portal's space (installed before 0.2.4: install again). While the portal is on, and
+- **With the portal on, other people only see you within 25 m of the blue ring.** Farther away you vanish for them (you
+  still see yourself) until you switch the portal off or place the blue ring near you again. The rings stay where you
+  last placed them, or where you loaded in if you haven't placed them yet, so switch Portal On and then place the rings
+  where you are; switch it off before you walk away. The copies, clone and twin are seen up to 25 m from their own ring.
+  With the portal off you're always visible (before 0.2.4 you were invisible to others with the portal off; a new
+  upload fixes that, no reinstall needed). Why: others see you by your portal meshes' bounds, a 50 m cube around the
+  ring (VRChat ignores Update When Offscreen for them), so people near you also draw you when you're behind them.
+- Poiyomi SDF face shading (Lighting mode SDF) follows your head while the portal is off (before installing it followed
+  the mesh's own root bone; both match in the pose you installed in): the installer turns its forward / left directions
+  into the portal's space (installed before 0.2.4: install again). While the portal is on, and
   on the copies, clone and twin, face shadows turn with the ring instead. Menu material swaps to another SDF material
   aren't turned. lilToon's SDF shadow mask uses fixed mesh axes, so it is right while the portal is off only if the
   mesh's root bone was turned like the avatar root (most avatars).
