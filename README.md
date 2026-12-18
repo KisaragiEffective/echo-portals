@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.3** works with Poiyomi and lilToon (with a cyan edge glow on the lilToon cut), including avatars that mix both, and with outfits, hair and ears attached by Modular Avatar. It also fixes lost locked shaders on older Poiyomi 9.x projects. Tested in VRChat on Poiyomi avatars (including SPS) and on BOOTH lilToon avatars with Modular Avatar outfits. Other players could see the portals too.
+**Status: v0.2.4** fixes a bug in every earlier version: with Portal off, other players couldn't see you. Update and upload your avatar again. Works with Poiyomi and lilToon (with a cyan edge glow on the lilToon cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. Tested in Unity, including a simulated view from other players, and in VRChat on Poiyomi avatars (including SPS) and on BOOTH lilToon avatars with Modular Avatar outfits.
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
