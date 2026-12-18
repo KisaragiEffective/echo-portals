@@ -17,6 +17,12 @@ public static class PortalBuilder
     public const float D = 5f;
     public const string RigName = "Portal";
     public const float RingRadius = 0.3f;   // PortalRing mesh radius; the cut stops here
+    // Bounds of every portal body, in its frame's space: a cube centred on the portal plane (frame z = D). VRChat ignores
+    // Update When Offscreen for remote players and culls by these bounds, so they must hold the body wherever it is: with the
+    // portal on, a cube BoundsSize wide holds you up to BoundsSize / 2 from your frozen blue portal (and a copy, clone or twin
+    // as far from its own ring); with it off, the frame rides your head (PortalMenu.Follow), so you sit D from the centre.
+    // Bigger means nearby viewers cull you less (you're drawn while behind them), so it isn't bigger than this.
+    public const float BoundsSize = 10 * D;
 
     // a portal's cut frame: directly under the portal, or under its Size wrapper (PortalSize)
     // active in the avatar's own hierarchy, whatever the avatar root itself is (an inactive avatar still gets enabled copies)
@@ -168,6 +174,7 @@ public static class PortalBuilder
         var skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh && !EditorOnly(s.transform)).ToList();
         var portalSkins = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         var names = new HashSet<string>();
+        var sdf = new Dictionary<Material, Quaternion>();
         foreach (var s in skins)
         {
             // copies are found by name (mirror, check, swaps): a second skin with the same name gets a qualified copy name
@@ -180,6 +187,7 @@ public static class PortalBuilder
             if (copyName != s.name) report.AppendLine($"{AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin is already called '{s.name}', so its copy is '{copyName}'");
             var odd = s.sharedMaterials.Where(m => m && !copies[m]).ToArray();
             if (odd.Length > 0) report.AppendLine($"{s.name}: {odd.Length} slot(s) stay uncut on the wearer and hidden on the copy: " + string.Join(", ", odd.Select(m => m.name)));
+            AlignSdf(s, mats, root.transform, sdf, report);
             portalSkins.Add((s, mats, copyName));
         }
         // nothing to cut: stop before the rig, so the avatar is left as it was
@@ -347,6 +355,7 @@ public static class PortalBuilder
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         var taken = new HashSet<string>(copyRoot.Cast<Transform>().Select(t => t.name));
         var add = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
+        var sdf = new Dictionary<Material, Quaternion>();
         foreach (var s in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (!s.sharedMesh || s.transform.IsChildOf(rig) || EditorOnly(s.transform) || s.rootBone == frameA) continue;
@@ -360,6 +369,7 @@ public static class PortalBuilder
             var mats = s.sharedMaterials.Select(m => PortalMatCopy(m, matFolder, copies, ownDissolve)).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); taken.Remove(copyName); continue; }
             if (copyName != s.name) report.AppendLine($"{path}: another skin is already called '{s.name}', so its copy is '{copyName}'");
+            AlignSdf(s, mats, root.transform, sdf, report);
             add.Add((s, mats, copyName));
         }
         // bones: reuse copies that exist (same path under the copied hips), add the rest with their constraints
@@ -436,13 +446,45 @@ public static class PortalBuilder
         return nothing;
     }
 
+    public static Bounds Bounds() => new Bounds(new Vector3(0, 0, D), Vector3.one * BoundsSize);
+
+    // Poiyomi SDF face shading (_LightingMode 8) reads its forward / left directions in object space, which for a skinned
+    // mesh is its root bone. The portal body's root bone becomes the frame, which (portal off) rides your head turned like the
+    // avatar root at install (PortalMenu.Follow). So the portal copy of the material gets the original directions re-expressed
+    // in that space: same face shading as before install while the portal is off. skin = the wearer with its ORIGINAL root bone.
+    // done: portal material -> the rotation it got (a material shared by skins with differently turned root bones keeps the
+    // first and is reported).
+    public static void AlignSdf(SkinnedMeshRenderer skin, Material[] portalMats, Transform root, Dictionary<Material, Quaternion> done, StringBuilder report)
+    {
+        var space = skin.rootBone ? skin.rootBone : skin.transform;
+        var q = Quaternion.Inverse(root.rotation) * space.rotation;
+        foreach (var m in portalMats.Where(m => m && PortalPoiyomi.SdfFace(m)).Distinct())
+        {
+            if (done.TryGetValue(m, out var first))
+            {
+                if (Quaternion.Angle(first, q) > 0.5f) report.AppendLine($"WARNING {skin.name}: material {m.name} is shared with a mesh whose root bone is turned differently; its SDF face shading follows the first one");
+                continue;
+            }
+            done[m] = q;
+            if (Quaternion.Angle(q, Quaternion.identity) < 0.01f) continue;
+            foreach (var prop in PortalPoiyomi.SdfDirections)
+            {
+                var v = m.GetVector(prop);
+                var r = q * new Vector3(v.x, v.y, v.z);
+                m.SetVector(prop, new Vector4(r.x, r.y, r.z, v.w));
+            }
+            EditorUtility.SetDirty(m);
+            report.AppendLine($"{skin.name}: SDF face directions of {m.name} turned into the portal frame's space");
+        }
+    }
+
     static void Setup(SkinnedMeshRenderer r, Material[] mats, Transform frame, Transform probe)
     {
         r.sharedMaterials = mats;
         r.rootBone = frame;
         r.probeAnchor = probe;
-        r.updateWhenOffscreen = true;    // the frame can be metres away from the body
-        r.localBounds = new Bounds(new Vector3(0, 0, D), Vector3.one * 4 * D);
+        r.updateWhenOffscreen = true;    // the frame can be metres away from the body (only your own client honours this)
+        r.localBounds = Bounds();
     }
 
     static Transform Portal(Transform rig, string name, Transform hand)

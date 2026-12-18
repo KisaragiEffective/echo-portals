@@ -3,10 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using VRC.Dynamics;
 using VRC.SDK3.Dynamics.Constraint.Components;
 
 // Menu for the portal rig: three VRCFury toggles cloned from an existing toggle on the avatar (cloning keeps VRCFury's
 // SerializeReference content intact). Rest state = portal off, both portals frozen in the world.
+// Portal off, the blue frame (root bone of all your portal bodies) rides your head instead of its portal (Follow): VRChat
+// culls you for remote players by those bodies' bounds, which live in the frame's space, so a frame parked at its portal
+// (or 100 m out, as up to 0.2.3) made you vanish for everyone else. Its cut plane is then D in front of your face.
 public static class PortalMenu
 {
     const float Off = 100f;   // frames this far IN FRONT of their portal: no body point ever reaches the cut
@@ -25,6 +29,7 @@ public static class PortalMenu
         flip.gameObject.SetActive(false); copy.gameObject.SetActive(false);
         foreach (var r in rings) r.gameObject.SetActive(false);
         foreach (var p in new[] { pA, pB }) p.GetComponent<VRCParentConstraint>().FreezeToWorld = true;
+        Follow(root.transform, frameA);
 
         EnsureFolder(clipFolder);
         string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root.transform);
@@ -41,6 +46,24 @@ public static class PortalMenu
         Toggle(template, pA.gameObject, $"{menu}/Place A (right hand)", placeA);
         Toggle(template, pB.gameObject, $"{menu}/Place B (left hand)", placeB);
         return $"menu {menu}: Portal On, Place A, Place B (" + (template ? $"cloned from {template.gameObject.name})" : "made with VRCFury's API)");
+    }
+
+    // Portal off: the blue frame follows the head, turned as the avatar root is at install (PortalBuilder.AlignSdf turns SDF
+    // face directions into that space), so the bodies' bounds hold you and the cut plane is D in front of your face, out of
+    // reach. Portal on switches the constraint off and puts the frame back at its portal (clip curves added at build,
+    // PortalBuildBounds.FollowCurves; IsActive alone would leave the head's pose on the frame). Rest values = the on pose.
+    public static VRCParentConstraint Follow(Transform root, Transform frame)
+    {
+        var anim = root.GetComponent<Animator>();
+        var head = anim && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
+        if (!head) throw new InvalidOperationException("the avatar's humanoid rig has no head bone");
+        if (!frame.TryGetComponent<VRCParentConstraint>(out var c)) c = frame.gameObject.AddComponent<VRCParentConstraint>();
+        c.Sources.Clear();
+        c.Sources.Add(new VRCConstraintSource(head, 1f, Vector3.zero, (Quaternion.Inverse(head.rotation) * root.rotation).eulerAngles));
+        c.GlobalWeight = 1; c.SolveInLocalSpace = false; c.Locked = true; c.FreezeToWorld = false; c.RebakeOffsetsWhenUnfrozen = false; c.IsActive = true;
+        c.PositionAtRest = new Vector3(0, 0, -PortalBuilder.D); c.RotationAtRest = Vector3.zero;
+        EditorUtility.SetDirty(c);
+        return c;
     }
 
     // test hook: true = ignore toggles on the avatar and always use VRCFury's public API

@@ -83,6 +83,8 @@ public static class PortalClone
         foreach (Transform ch in cA.Find("Ring").Cast<Transform>().ToArray()) if (ch.name != "Arrow") UnityEngine.Object.DestroyImmediate(ch.gameObject);
         Follow(cA, spotA, false);
         var frameA = PortalBuilder.Frame(cA);
+        // the clone is cut at its own blue ring all the time: its frame never rides your head (PortalMenu.Follow)
+        foreach (var f in frameA.GetComponents<VRCConstraintBase>()) UnityEngine.Object.DestroyImmediate(f);
 
         // out-portal: like an extra exit, following the clone's in-portal
         var cB = Dup<Transform>(pB, "CloneB" + index);

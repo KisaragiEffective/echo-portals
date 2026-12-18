@@ -19,6 +19,11 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public bool Inverted(Material m, bool checkProperty = true) =>
         (!checkProperty || m.HasProperty("_SphericalDissolveInvert")) && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
 
+    // SDF face shading (Lighting mode 8): its forward / left directions are in the mesh's object space (PortalBuilder.AlignSdf)
+    public static readonly string[] SdfDirections = { "_SDFForward", "_SDFLeft" };
+    public static bool SdfFace(Material m) => m && m.shader && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0
+        && m.HasProperty("_LightingMode") && Mathf.Approximately(m.GetFloat("_LightingMode"), 8) && SdfDirections.All(m.HasProperty);
+
     internal static bool Locked(Material m) => m.shader && m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal);
 
     public bool CopyAssetOnInstall => true;
