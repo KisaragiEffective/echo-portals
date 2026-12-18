@@ -44,6 +44,100 @@ public static class PortalShaderPatch
 
     static string F(float v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
+    // ---- v6: Echo's own cut, independent of Poiyomi's Dissolve ----
+    // Every fragment program of the user's locked shader gets the lilToon cut's properties and clip function, and the
+    // fragment entry discards cut pixels first: Base, Add, Outline and ShadowCaster alike (an early discard also stops a
+    // cut part from glowing under pixel lights or leaving a dithered ghost). i.localPos is the mesh's object space, which
+    // for a portal body is its frame. The material's own Dissolve, render mode and queue are left as the user set them.
+    const int CutVersion = 6;
+    public const string CopyProp = "_PortalCopy";
+    public const string CutMarker = "// EchoPortals cut v6";
+    const float EdgeWidth = 0.024f;   // the edge glow fades over 2.4 cm from the plane, whatever the ring size
+    static string G(float v) => v.ToString("0.0#####", CultureInfo.InvariantCulture);
+
+    // EchoPortalClip, generated from Echo's constants. The same text as Shaders/lilToon/lilCustomShaderInsert.lilblock
+    // lines 10-23 (ClipParity checks it), so the two shader families cut alike and share the clip, mirror and menu code.
+    public static string[] ClipFunction() => new[]
+    {
+        "    float EchoPortalClip(float3 p)",
+        "    {",
+        $"        float radius = {G(PortalBuilder.RingRadius)} * lerp({G(PortalSize.Min)}, {G(PortalSize.Max)}, {SizeProp});",
+        "        bool insideDisc = dot(p.xy, p.xy) <= radius * radius;",
+        "        // Echo turns the exit skeleton through 180 degrees about Y.",
+        "        // Undo that flip for the half-space test. The disc is unchanged.",
+        $"        bool exitSide = {CopyProp} > 0.5;",
+        $"        float depth = exitSide ? {G(PortalBuilder.D)} - p.z : p.z - {G(PortalBuilder.D)};",
+        "        bool through = depth >= 0.0 && insideDisc;",
+        $"        if ({HideProp} >= 0.5 || through != exitSide) discard;",
+        "",
+        $"        // Fade over {G(EdgeWidth * 100)} cm from the plane, independent of ring size.",
+        $"        return insideDisc ? saturate(1.0 - abs(depth) / {G(EdgeWidth)}) : 0.0;",
+        "    }",
+    };
+
+    // lilblock: the text of lilCustomShaderInsert.lilblock. True if its lines 10-23 equal ClipFunction().
+    public static bool ClipParity(string lilblock, out string detail)
+    {
+        var lines = lilblock.Replace("\r\n", "\n").Split('\n');
+        var mine = ClipFunction();
+        if (lines.Length < 23) { detail = $"lilblock has {lines.Length} lines"; return false; }
+        for (int i = 0; i < mine.Length; i++)
+            if (lines[9 + i].TrimEnd() != mine[i].TrimEnd()) { detail = $"line {10 + i}: lilblock '{lines[9 + i].Trim()}' vs Poiyomi '{mine[i].Trim()}'"; return false; }
+        detail = $"lines 10-23 equal ({mine.Length} lines)";
+        return true;
+    }
+
+    static readonly Regex ProgramRx = new Regex(@"(?ms)^([ \t]*)(CGPROGRAM|HLSLPROGRAM)[ \t]*\r?\n(.*?)^[ \t]*(ENDCG|ENDHLSL)\b");
+    static readonly Regex FragPragma = new Regex(@"(?m)^[ \t]*#pragma[ \t]+fragment[ \t]+frag\b");
+    // the fragment entry; the outline's signature spans #ifdef / out SV_Coverage lines
+    static readonly Regex FragEntry = new Regex(@"float4 frag\(VertexOut i\b.*?\)\s*:\s*SV_Target\s*\{", RegexOptions.Singleline);
+    static readonly Regex FinalReturn = new Regex(@"(?m)^([ \t]*)(return float4\(poiFragData\.finalColor, poiFragData\.alpha\))");
+    static readonly Regex PropertiesRx = new Regex(@"(?m)^([ \t]*Properties[ \t]*(\r?\n[ \t]*)?\{[ \t]*\r?)$");
+
+    // Poiyomi's locked shader with the cut in every fragment program; throws (naming the program) if a program with a
+    // fragment entry doesn't match exactly once
+    public static string PatchSource(string src, out int sites)
+    {
+        int n = 0, glows = 0, programs = 0;
+        var outText = ProgramRx.Replace(src, mm =>
+        {
+            var body = mm.Groups[3].Value;
+            int pragmas = FragPragma.Matches(body).Count;
+            if (pragmas == 0) return mm.Value;   // no fragment program (a GrabPass has none at all)
+            programs++;
+            int entries = FragEntry.Matches(body).Count;
+            if (pragmas != 1 || entries != 1)
+                throw new Exception($"Echo Portals doesn't recognise this Poiyomi version: program {programs} has {pragmas} fragment pragma(s) and {entries} frag(VertexOut i) entr{(entries == 1 ? "y" : "ies")}");
+            var ind = mm.Groups[1].Value + "\t";
+            body = FragEntry.Replace(body, f => f.Value + "\n" + ind + "\tfloat echoPortalEdge = EchoPortalClip(i.localPos.xyz); " + CutMarker, 1);
+            n++;
+            body = FinalReturn.Replace(body, r =>
+            {
+                glows++;
+                var i2 = r.Groups[1].Value;
+                return i2 + "#if defined(POI_PASS_BASE) || defined(POI_PASS_OUTLINE)\n" +
+                       i2 + "poiFragData.finalColor += " + EdgeGlow + " * (5.0 * echoPortalEdge * echoPortalEdge);\n" +
+                       i2 + "#endif\n" + r.Value;
+            });
+            var head = ind + $"float {SizeProp}; float {HideProp}; float {CopyProp}; {CutMarker}\n" +
+                       string.Join("\n", ClipFunction().Select(l => l.Length == 0 ? "" : ind + l)) + "\n";
+            return mm.Value.Substring(0, mm.Value.IndexOf('\n') + 1) + head + body + mm.Value.Substring(mm.Groups[3].Index - mm.Index + mm.Groups[3].Length);
+        });
+        if (n == 0) throw new Exception("Echo Portals doesn't recognise this Poiyomi version: no fragment program found");
+        if (glows == 0) Debug.LogWarning("[Portal] no final colour line found for the portal edge glow (the cut still works)");
+        int props = 0;
+        outText = PropertiesRx.Replace(outText, mm => props++ == 0 ? mm.Value.TrimEnd('\r') +
+            "\n\t\t[HideInInspector] " + SizeProp + " (\"Echo Portals ring size\", Float) = 0" +
+            "\n\t\t[HideInInspector] " + HideProp + " (\"Echo Portals hide\", Float) = 0" +
+            "\n\t\t[HideInInspector] " + CopyProp + " (\"Echo Portals exit side\", Float) = 0" : mm.Value);
+        if (props == 0) throw new Exception("Echo Portals: no Properties block found");
+        sites = n;
+        return outText;
+    }
+
+    // Poiyomi's old Dissolve edge colour (Echo set it on every cut material up to 0.2.4)
+    const string EdgeGlow = "float3(0.3, 0.85, 1.0)";
+
     // patched source text, or throws if this Poiyomi version isn't recognised
     public static string PatchSource(string src, Material m, out int sites)
     {
@@ -108,6 +202,43 @@ public static class PortalShaderPatch
         var srcPath = AssetDatabase.GetAssetPath(shader);
         if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
         var src = System.IO.File.ReadAllText(srcPath);
+        if (PortalPoiyomi.LegacyCut(m)) return PatchedShaderV5(m, shader, srcPath, src);
+        if (src.Contains(CutMarker)) return shader;
+        var key6 = Hash($"{CutVersion}|{srcPath}|{Hash(src)}");
+        if (patchedShaders.TryGetValue(key6, out var cached6) && cached6) return cached6;
+        var name6 = "Hidden/Locked/PortalPatched/" + key6;
+        var outPath6 = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key6 + ".shader";
+        var have = AssetDatabase.LoadAssetAtPath<Shader>(outPath6);
+        if (!have || ShaderUtil.ShaderHasError(have))
+        {
+            var text = PatchSource(src, out int sites);
+            text = Regex.Replace(text, @"^(\s*Shader\s+)""[^""]*""", $"$1\"{name6}\"", RegexOptions.None, TimeSpan.FromSeconds(5));
+            System.IO.File.WriteAllText(outPath6, text);
+            AssetDatabase.ImportAsset(outPath6, ImportAssetOptions.ForceSynchronousImport);
+            have = AssetDatabase.LoadAssetAtPath<Shader>(outPath6);
+            if (!have) throw new Exception($"patched shader didn't import: {outPath6}");
+            if (!Compiles(have, m)) throw new Exception($"patched shader has errors: {outPath6} ({sites} fragment programs): {FirstError(have)}");
+            Debug.Log($"[Portal] patched {shader.name} -> {name6} ({sites} fragment programs)");
+        }
+        return patchedShaders[key6] = have;
+    }
+
+    // compile every pass for the material's keywords now (import alone compiles nothing), then ask for errors
+    static bool Compiles(Shader s, Material like)
+    {
+        var t = new Material(s) { shaderKeywords = like.shaderKeywords };
+        try { for (int i = 0; i < t.passCount; i++) ShaderUtil.CompilePass(t, i, true); }
+        finally { UnityEngine.Object.DestroyImmediate(t); }
+        return !ShaderUtil.ShaderHasError(s);
+    }
+
+    static string FirstError(Shader s) =>
+        ShaderUtil.GetShaderMessages(s).Where(x => x.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
+            .Select(x => $"{x.message} (line {x.line})").FirstOrDefault() ?? "(no message)";
+
+    // 0.2.4's patch (ring line in Poiyomi's point-to-point Dissolve) for materials still cut by Dissolve
+    static Shader PatchedShaderV5(Material m, Shader shader, string srcPath, string src)
+    {
         if (src.Contains("PortalLab ring") || src.Contains(Marker)) return shader;   // already carries a ring patch (an older hand patch)
         float r = -Float(m, "_SphericalDissolveRadius", -PortalBuilder.RingRadius);
         // the same inputs PatchSource reads, with its fallbacks: a Thry-renamed animated property (e.g. _DissolveAlpha_Body)

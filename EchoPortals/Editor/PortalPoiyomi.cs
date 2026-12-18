@@ -159,6 +159,12 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         if (shader == src.shader) return src;
         var c = PortalBuildClips.Reuse(src, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
         c.shader = shader;
+        if (c.HasProperty(PortalShaderPatch.CopyProp))
+        {
+            // Echo's own cut (v6): the side comes from the tag; the hide switch starts off (full portaling animates it)
+            c.SetFloat(PortalShaderPatch.CopyProp, Side(m) == CopySide ? 1 : 0);
+            c.SetFloat(PortalShaderPatch.HideProp, 0);
+        }
         c.renderQueue = src.renderQueue;
         foreach (var kw in src.shaderKeywords) c.EnableKeyword(kw);
         KeepRenameSuffix(src, c);
