@@ -232,6 +232,10 @@ but they still count toward the performance rank.
 - The window is one flat picture per ring (no 3D depth in VR) and can show things that sit just behind the far ring.
 - SPS pieces aren't cut in half at the ring: the whole socket or plug moves over once its tip is through. SPS only
   goes through the first orange ring (the contact limit doesn't allow more).
+- A plug that is part of a lilToon portal mesh (the plug component points at a body mesh) is cut at the ring like the
+  rest of you. Its copy bends toward sockets once the plug's base is through blue; while it is only partly through, the
+  part that comes out of orange stays straight. Set up the plug before installing (or install again after), so the
+  mesh wears Echo's lilToon; otherwise the build stops and says so. Poiyomi plug meshes like this aren't tested.
 - Two meshes with the same name under different parents both go through (for example two hair prefabs that both have
   a mesh named `Back`). The second one's copy gets its parent path added, the parts joined with ` - ` (for example
   `Back (Hair B)`). Two meshes with the same name and the same parent path can't be told apart: the second is left out
