@@ -96,15 +96,21 @@ public static class PortalRootBones
         if (!copyRoot) return list;
         var skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => !s.transform.IsChildOf(rig)).ToList();
         var wearers = skins.Where(s => IsFrame(s.rootBone, rig) && s.rootBone.name == "FrameA").ToList();
-        var paired = new HashSet<SkinnedMeshRenderer>(PortalBuilder.CopyPairs(copyRoot, wearers, root).Values);
+        var pairs = PortalBuilder.CopyPairs(copyRoot, wearers, root);
+        var paired = new HashSet<SkinnedMeshRenderer>(pairs.Values);
         foreach (var c in copyRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (paired.Contains(c) || c.transform.parent != copyRoot) continue;
             // the skin it was made for: same qualified name, else same name (rooted somewhere else now)
             var was = skins.Where(s => !wearers.Contains(s)).FirstOrDefault(s => PortalBuilder.QualifiedName(s.transform, root) == c.name)
                       ?? skins.Where(s => !wearers.Contains(s)).FirstOrDefault(s => s.name == c.name && s.sharedMesh == c.sharedMesh);
+            // a portal body of that name that has no copy here (renamed or moved after install), or one that has its own copy
+            var named = wearers.Where(s => c.name == s.name || c.name.StartsWith(s.name + " (", StringComparison.Ordinal)).ToList();
+            var unpaired = named.FirstOrDefault(s => !pairs.ContainsKey(s));
             list.Add(was ? $"'{c.name}' (your '{P(was.transform, root)}' has root bone '{(was.rootBone ? was.rootBone.name : "none")}', not FrameA)"
-                         : $"'{c.name}' (no mesh of that name found)");
+                   : unpaired ? $"'{c.name}' (your '{P(unpaired.transform, root)}' has that name but can't be matched to it: rename it or its parents back to what they were at install)"
+                   : named.Count > 0 ? $"'{c.name}' (the mesh it was made for is gone; your '{P(named[0].transform, root)}' of that name has its own copy)"
+                   : $"'{c.name}' (no mesh of that name found)");
         }
         return list;
     }

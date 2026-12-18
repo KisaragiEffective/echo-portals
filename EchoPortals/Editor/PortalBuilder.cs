@@ -50,16 +50,20 @@ public static class PortalBuilder
     }
 
     // wearer portal body -> its copy renderer in one copy container (an exit's, clone's, twin's or reverse copy's "Copy").
-    // During a build the pairs recorded before any tool ran are used (PortalRootBones.Record: MA Bone Proxy or a renamed
-    // outfit root can't break them). Otherwise by name: the qualified name first, then the plain name (two unmatched
-    // wearers with one plain name: the one sharing the copy's mesh), then an unclaimed copy of that name and mesh.
-    // A copy belongs to one wearer only; anything still unmatched is left out (the check reports it) instead of guessing.
+    // During a build the pairs recorded before any tool ran are used (PortalRootBones.Record: MA Bone Proxy can't break
+    // them). Otherwise by name: the qualified name first, then the plain name if the wearer shares the copy's mesh, then
+    // an unclaimed copy of that name and mesh, then the plain name whatever the mesh (a build tool gave the wearer and its
+    // copy different meshes). Ties (two copies of one prefab: same name, same mesh, one parent renamed after install) go
+    // in hierarchy order, the order the installer made the copies in: the first wearer gets the first copy.
+    // A copy belongs to one wearer only; anything still unmatched is left out (the check reports it).
     public static Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer> CopyPairs(Transform copyRoot, IEnumerable<SkinnedMeshRenderer> wearers, Transform root)
     {
         var pairs = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();
         if (!copyRoot) return pairs;
         var claimed = new HashSet<SkinnedMeshRenderer>();
-        var list = wearers.Where(w => w).Distinct().ToList();
+        var order = new Dictionary<SkinnedMeshRenderer, int>();
+        foreach (var s in root.GetComponentsInChildren<SkinnedMeshRenderer>(true)) order[s] = order.Count;
+        var list = wearers.Where(w => w).Distinct().OrderBy(w => order.TryGetValue(w, out var i) ? i : int.MaxValue).ToList();
         var recorded = PortalRootBones.RecordedCopies(root);
         if (recorded != null)
             foreach (var w in list)
@@ -74,18 +78,27 @@ public static class PortalBuilder
             var c = At(QualifiedName(w.transform, root));
             if (c && claimed.Add(c)) pairs[w] = c;
         }
+        // the plain-named copy: to the (first) unmatched wearer of that name that shares its mesh
         foreach (var g in list.Where(w => !pairs.ContainsKey(w)).GroupBy(w => w.name))
         {
             var c = At(g.Key);
             if (!c) continue;
-            var w = g.Count() == 1 ? g.First() : g.Where(x => x.sharedMesh && x.sharedMesh == c.sharedMesh).ToList() is var same && same.Count == 1 ? same[0] : null;
+            var w = g.FirstOrDefault(x => x.sharedMesh && x.sharedMesh == c.sharedMesh);
             if (w && claimed.Add(c)) pairs[w] = c;
         }
+        // an unclaimed copy of that name (plain or qualified) and mesh, in sibling order
+        var free = copyRoot.Cast<Transform>().Select(t => t.GetComponent<SkinnedMeshRenderer>()).Where(c => c).ToList();
         foreach (var w in list.Where(w => !pairs.ContainsKey(w) && w.sharedMesh))
         {
-            var cands = copyRoot.Cast<Transform>().Select(t => t.GetComponent<SkinnedMeshRenderer>())
-                .Where(c => c && !claimed.Contains(c) && c.sharedMesh == w.sharedMesh && (c.name == w.name || c.name.StartsWith(w.name + " (", StringComparison.Ordinal))).ToList();
-            if (cands.Count == 1 && claimed.Add(cands[0])) pairs[w] = cands[0];
+            var c = free.FirstOrDefault(x => !claimed.Contains(x) && x.sharedMesh == w.sharedMesh && (x.name == w.name || x.name.StartsWith(w.name + " (", StringComparison.Ordinal)));
+            if (c && claimed.Add(c)) pairs[w] = c;
+        }
+        // the only unmatched wearer of a name takes the plain-named copy even when their meshes differ
+        foreach (var g in list.Where(w => !pairs.ContainsKey(w)).GroupBy(w => w.name))
+        {
+            if (g.Count() != 1) continue;
+            var c = At(g.Key);
+            if (c && claimed.Add(c)) pairs[g.First()] = c;
         }
         return pairs;
     }
