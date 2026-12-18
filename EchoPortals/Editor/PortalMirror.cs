@@ -193,6 +193,11 @@ public static partial class PortalMirror
     static string SpsBodies(List<SkinnedMeshRenderer> wearer, Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform exit1,
         Transform root, Transform rig, AnimationClip[] clips, Dictionary<AnimationClip, AnimationClip> map)
     {
+        // Poiyomi: the copy keeps an unpatched copy of the material (a locked SPS material is unlocked back to stock for it)
+        var poi = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.For(m) == PortalShaders.Poiyomi)).ToList();
+        if (poi.Count > 0)
+            Debug.LogWarning($"[Portal] SPS plug on a Poiyomi portal body ({string.Join(", ", Paths(poi, root))}): it goes through the portal cut like the " +
+                             "rest of you, but the copy's plug stays straight (it doesn't bend toward sockets). lilToon plug meshes bend on the copy too.");
         var plugs = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.LilToon.Recognizes(m))).ToList();
         if (plugs.Count == 0) return "";
         var plugPaths = new HashSet<string>(Paths(plugs, root));
