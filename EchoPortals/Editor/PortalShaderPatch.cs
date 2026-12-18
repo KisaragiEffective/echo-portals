@@ -47,10 +47,10 @@ public static class PortalShaderPatch
     // patched source text, or throws if this Poiyomi version isn't recognised
     public static string PatchSource(string src, Material m, out int sites)
     {
-        float r0 = -m.GetFloat("_SphericalDissolveRadius");
+        float r0 = -Float(m, "_SphericalDissolveRadius", -PortalBuilder.RingRadius);
         string R = $"({F(r0)} * lerp({F(PortalSize.Min)}, {F(PortalSize.Max)}, {SizeProp}))";
         bool inv = PortalShaders.Poiyomi.Inverted(m);
-        float a = m.HasProperty("_DissolveAlpha") ? m.GetFloat("_DissolveAlpha") : 0.5f;
+        float a = Float(m, "_DissolveAlpha", 0.5f);
         int n = 0;
         string outText;
         if (Gradient.IsMatch(src))
@@ -66,7 +66,7 @@ public static class PortalShaderPatch
         }
         else if (Toon93.IsMatch(src))
         {
-            var s = m.GetVector("_DissolveStartPoint");
+            var s = m.HasProperty("_DissolveStartPoint") ? m.GetVector("_DissolveStartPoint") : new Vector4(0, 0, PortalBuilder.D + 1, 0);
             float e = m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0.025f;
             outText = Toon93.Replace(src, mm =>
             {
@@ -96,6 +96,8 @@ public static class PortalShaderPatch
 
     static readonly Dictionary<string, Shader> patchedShaders = new Dictionary<string, Shader>();
 
+    static float Float(Material m, string property, float fallback) => m.HasProperty(property) ? m.GetFloat(property) : fallback;
+
     // the patched shader for a locked portal material (cached per source + values)
     public static Shader PatchedShader(Material m)
     {
@@ -107,8 +109,10 @@ public static class PortalShaderPatch
         if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
         var src = System.IO.File.ReadAllText(srcPath);
         if (src.Contains("PortalLab ring") || src.Contains(Marker)) return shader;   // already carries a ring patch (an older hand patch)
-        float r = -m.GetFloat("_SphericalDissolveRadius");
-        var key = Hash($"{Version}|{srcPath}|{src.Length}|{src.GetHashCode()}|{r}|{m.GetFloat("_SphericalDissolveInvert")}|{m.GetFloat("_DissolveAlpha")}|{(m.HasProperty("_DissolveStartPoint") ? m.GetVector("_DissolveStartPoint").ToString("F4") : "")}|{(m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0)}");
+        float r = -Float(m, "_SphericalDissolveRadius", -PortalBuilder.RingRadius);
+        // the same inputs PatchSource reads, with its fallbacks: a Thry-renamed animated property (e.g. _DissolveAlpha_Body)
+        // leaves the plain name off the locked shader, and Get* on a missing name logs an error
+        var key = Hash($"{Version}|{srcPath}|{src.Length}|{src.GetHashCode()}|{r}|{Float(m, "_SphericalDissolveInvert", 0)}|{Float(m, "_DissolveAlpha", 0.5f)}|{(m.HasProperty("_DissolveStartPoint") ? m.GetVector("_DissolveStartPoint").ToString("F4") : "")}|{(m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0)}");
         if (patchedShaders.TryGetValue(key, out var cached) && cached) return cached;
         var name = "Hidden/Locked/PortalPatched/" + key;
         var outPath = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key + ".shader";

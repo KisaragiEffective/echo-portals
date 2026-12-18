@@ -15,9 +15,24 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         m && m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
         && m.HasProperty("_EnableDissolve") && m.GetFloat("_EnableDissolve") == 1;
 
-    // Install swap keys historically read the value even if the shader no longer lists it.
+    // Install swap keys historically read the value even if the shader no longer lists it: the material's saved value
+    // (read from the asset, since GetFloat on a name the shader lacks logs an error, e.g. after a Thry rename).
     public bool Inverted(Material m, bool checkProperty = true) =>
-        (!checkProperty || m.HasProperty("_SphericalDissolveInvert")) && m.GetFloat("_SphericalDissolveInvert") > 0.5f;
+        m.HasProperty("_SphericalDissolveInvert") ? m.GetFloat("_SphericalDissolveInvert") > 0.5f : !checkProperty && SavedFloat(m, "_SphericalDissolveInvert") > 0.5f;
+
+    static float SavedFloat(Material m, string property)
+    {
+        using (var so = new SerializedObject(m))
+        {
+            var floats = so.FindProperty("m_SavedProperties.m_Floats");
+            for (int i = 0; floats != null && i < floats.arraySize; i++)
+            {
+                var pair = floats.GetArrayElementAtIndex(i);
+                if (pair.FindPropertyRelative("first").stringValue == property) return pair.FindPropertyRelative("second").floatValue;
+            }
+        }
+        return 0;
+    }
 
     // SDF face shading (Lighting mode 8): its forward / left directions are in the mesh's object space (PortalBuilder.AlignSdf)
     public static readonly string[] SdfDirections = { "_SDFForward", "_SDFLeft" };
@@ -87,7 +102,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
             Dissolve(c); c.renderQueue = q;
             return;
         }
-        if (context.Conflicts != null && c.GetFloat("_EnableDissolve") > 0.5f) context.Conflicts.Add(m.name);
+        if (context.Conflicts != null && c.HasProperty("_EnableDissolve") && c.GetFloat("_EnableDissolve") > 0.5f) context.Conflicts.Add(m.name);
         Dissolve(c);
         if (context.Stage == CutStage.BuildSwap)
         {
