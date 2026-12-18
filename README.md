@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.3-beta.1** adds lilToon support, including avatars that mix lilToon and Poiyomi. In-game tests so far used Poiyomi avatars, including SPS. Other players could see the portals too.
+**Status: v0.2.3-beta.2** adds a cyan edge glow to the lilToon cut, on top of lilToon support, including avatars that mix lilToon and Poiyomi. In-game tests so far used Poiyomi avatars, including SPS. Other players could see the portals too.
 lilToon has passed Unity play mode and upload build steps. It hasn't been tested in VRChat yet. This is an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
