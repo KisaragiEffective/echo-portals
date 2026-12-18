@@ -16,12 +16,14 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public const string CutTag = "EchoPortalsCut";
     public const string WearerSide = "wearer", CopySide = "copy";
     static string Side(Material m) => m ? m.GetTag(CutTag, false, "") : "";
-    // patched or SPS-patched locked shaders lose the family name; any locked shader with the tag is Echo's
+    // patched or SPS-patched shaders lose the family name; any locked or SPS-patched shader with the tag is Echo's (an
+    // optimizer's lockdown names an SPS shader Hidden/SPSPatched/...: still Echo's, so the build stops instead of shipping it uncut)
     public static bool Tagged(Material m)
     {
         var side = Side(m);
-        return (side == WearerSide || side == CopySide) && m.shader
-            && (m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 || m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal));
+        if (!(side == WearerSide || side == CopySide) || !m.shader) return false;
+        var n = m.shader.name;
+        return n.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 || n.StartsWith("Hidden/Locked/", StringComparison.Ordinal) || n.Contains("SPSPatched/");
     }
     public static void SetSide(Material m, bool copy) { m.SetOverrideTag(CutTag, copy ? CopySide : WearerSide); EditorUtility.SetDirty(m); }
 
@@ -132,18 +134,31 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         EditorUtility.SetDirty(copy);
     }
 
+    // the locked material the cut is patched into: the material itself once Thry locked it (upload), else a locked build
+    // copy, never the user's material (play mode, or a material Thry skipped). Made once per build (the rest-pose step,
+    // 99840, reads the locked source too; BeginBuild clears it).
+    static readonly Dictionary<Material, Material> lockedCopies = new Dictionary<Material, Material>();
+    internal static void BeginBuild() => lockedCopies.Clear();
+    internal static Material LockedSource(Material m)
+    {
+        if (Locked(m)) return m;
+        if (lockedCopies.TryGetValue(m, out var done) && done && Locked(done)) return done;
+        var sh = m.shader ? m.shader.name : "";
+        if (sh.Contains("SPSPatched/"))
+            throw new Exception($"'{m.name}' is SPS-patched on an unlocked shader <{sh}> (an optimizer's lockdown?): Echo can only add the portal cut to Thry-locked Poiyomi. " +
+                                "Switch that optimizer's shader lockdown off for this avatar.");
+        PortalPaths.Ensure(PortalPaths.BuildCache);
+        var src = PortalBuildClips.Reuse(m, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
+        KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
+        if (!PortalThry.Lock(src) || !Locked(src))
+            throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
+        return lockedCopies[m] = src;
+    }
+
     public Material PatchAtBuild(Material m)
     {
         PortalPaths.Ensure(PortalPaths.BuildCache);
-        var src = m;
-        if (!Locked(m))
-        {
-            // play mode (Thry only locks on upload) or a material Thry skipped: lock a build copy, never the user's material
-            src = PortalBuildClips.Reuse(m, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
-            KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
-            if (!PortalThry.Lock(src) || !Locked(src))
-                throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
-        }
+        var src = LockedSource(m);
         var shader = PortalShaderPatch.PatchedShader(src, PortalRestPose.Wants(m));
         if (shader == src.shader) return src;
         var c = PortalBuildClips.Reuse(src, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
@@ -480,7 +495,7 @@ public static class PortalLegacy
                 foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m && IsLegacy(m)) found.Add(m);
         if (found.Count == 0) return null;
 
-        var l = new Lookup(); var done = new Dictionary<Material, Material>(); var lost = new List<string>();
+        var l = new Lookup(); var done = new Dictionary<Material, Material>(); var lost = new List<string>(); int sps = 0;
         foreach (var legacy in found.OrderBy(m => AssetDatabase.GetAssetPath(m), StringComparer.Ordinal))
         {
             var source = SourceOf(l, legacy, root, out var how);
@@ -495,6 +510,7 @@ public static class PortalLegacy
                 done[legacy] = PortalShaders.SaveCopy(up, path, AssetDatabase.LoadAssetAtPath<Material>(path));
             }
             finally { if (!EditorUtility.IsPersistent(up)) UnityEngine.Object.DestroyImmediate(up); }
+            if (WasSps(legacy)) { RepatchSps(done[legacy], legacy); sps++; }
         }
         Material Up(Material m) => m && done.TryGetValue(m, out var u) ? u : m;
         int slots = 0, keys = 0;
@@ -526,8 +542,48 @@ public static class PortalLegacy
             PortalBuildClips.Rewire(d, map);
         }
         AssetDatabase.SaveAssets();
-        return Summary(found.Count - lost.Count, lost, $" on build copies ({slots} renderer slots, {keys} swap keys); your install files are unchanged. " +
+        return Summary(found.Count - lost.Count, lost, $" on build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")}); your install files are unchanged. " +
                                                        "Tools > Echo Portals > Upgrade materials updates them for good");
+    }
+
+    // VRCFury (-10000, before this step) SPS-patched a plug material on its locked shader. Restore() unlocks it, which
+    // takes the SPS patch away: lock it again and let VRCFury's own patcher put SPS back (its SPS values, the bake texture
+    // and ids, stayed on the material). If that can't be done, stop: shipping the plug without SPS would be silent.
+    static bool WasSps(Material m) => m && m.shader && (m.shader.name.Contains("SPSPatched/") || m.HasProperty("_SPS_Bake"));
+
+    static Exception SpsStop(Material legacy, string why) => new Exception(
+        $"'{legacy.name}' is an SPS plug material from Echo Portals 0.2.4 or older, and the build can't upgrade it without losing SPS ({why}). " +
+        "Select the avatar, use Tools > Echo Portals > Upgrade materials (edit mode), then build again.");
+
+    static void RepatchSps(Material up, Material legacy)
+    {
+        var patcher = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VF.Builder.Haptics.SpsPatcher", false)).FirstOrDefault(t => t != null);
+        var patch = patcher?.GetMethod("Patch", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new[] { typeof(Material), typeof(bool), typeof(bool) }, null);
+        if (patch == null) throw SpsStop(legacy, "VRCFury's SPS patcher (SpsPatcher.Patch) wasn't found");
+        bool blendshapes = legacy.HasProperty("_SPS_BlendshapeCount") && legacy.GetFloat("_SPS_BlendshapeCount") > 0;
+        try
+        {
+            if (!PortalThry.Lock(up) || !PortalPoiyomi.Locked(up)) throw SpsStop(legacy, "Thry couldn't lock the upgraded copy");
+            patch.Invoke(null, new object[] { up, false, blendshapes });
+        }
+        catch (System.Reflection.TargetInvocationException e) { throw SpsStop(legacy, "VRCFury's SPS patcher failed: " + e.InnerException?.Message); }
+        if (!up.shader || !up.shader.name.Contains("SPSPatched/") || !up.HasProperty("_SPS_Bake")) throw SpsStop(legacy, $"the copy came out on <{(up.shader ? up.shader.name : "no shader")}>");
+        // the plug's SPS values as VRCFury set them on the material it patched
+        var sh = up.shader;
+        for (int i = 0; i < sh.GetPropertyCount(); i++)
+        {
+            var n = sh.GetPropertyName(i);
+            if (!n.StartsWith("_SPS_", StringComparison.Ordinal) || !legacy.HasProperty(n)) continue;
+            switch (sh.GetPropertyType(i))
+            {
+                case UnityEngine.Rendering.ShaderPropertyType.Texture: up.SetTexture(n, legacy.GetTexture(n)); break;
+                case UnityEngine.Rendering.ShaderPropertyType.Color: up.SetColor(n, legacy.GetColor(n)); break;
+                case UnityEngine.Rendering.ShaderPropertyType.Vector: up.SetVector(n, legacy.GetVector(n)); break;
+                case UnityEngine.Rendering.ShaderPropertyType.Int: up.SetInteger(n, legacy.GetInteger(n)); break;
+                default: up.SetFloat(n, legacy.GetFloat(n)); break;
+            }
+        }
+        EditorUtility.SetDirty(up);
     }
 
     // in place on Echo's own install files of this avatar (every .mat in its install folders' Mats); the originals and
