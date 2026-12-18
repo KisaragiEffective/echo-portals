@@ -23,28 +23,36 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 
     public bool CopyAssetOnInstall => true;
 
-    internal static Material DetachedCopy(Material source)
+    internal static string UnlockFailure(Material source) =>
+        $"Can't cut '{source.name}': couldn't resolve the original shader from OriginalShaderGUID or OriginalShader. Restore the original shader or repair the material's shader tags.";
+
+    // A detached locked material must never reach the asset database, even briefly.
+    // On old Thry an empty user list can make a later folder unlock delete the source shader.
+    internal static Material DetachedCopy(Material source, string installName = null)
     {
-        // Flatten variants and detach before import so Thry's duplicate tracking
-        // cannot add the copy to the original material's list of shader users.
         var tmp = UnityEngine.Object.Instantiate(source);
-        if (tmp.parent) tmp.parent = null;
-        tmp.SetOverrideTag("AllLockedGUIDS", "");
-        return tmp;
+        bool ready = false;
+        try
+        {
+            if (tmp.parent) tmp.parent = null;
+            // Install used to pin the suffix after import. Compare against the final name,
+            // since Unity's temporary "(Clone)" would force an unnecessary override.
+            if (installName != null) tmp.name = installName;
+            KeepRenameSuffix(source, tmp);
+            if (Locked(tmp) && !PortalThry.Unlock(tmp)) return null;
+            tmp.SetOverrideTag("AllLockedGUIDS", "");
+            ready = true;
+            return tmp;
+        }
+        finally { if (!ready) UnityEngine.Object.DestroyImmediate(tmp); }
     }
 
-    public Material NewBuildCopy(Material source)
-    {
-        var tmp = DetachedCopy(source);
-        KeepRenameSuffix(source, tmp);
-        return tmp;
-    }
+    public Material NewBuildCopy(Material source) =>
+        DetachedCopy(source) ?? throw new InvalidOperationException(UnlockFailure(source));
 
     public void PrepareCut(Material copy, CutContext context)
     {
         if (context.Stage != CutStage.BuildSwap) KeepRenameSuffix(context.Source, copy);
-        if (Locked(copy) && !PortalThry.Unlock(copy) && context.Stage == CutStage.BuildSwap)
-            throw new Exception("Poiyomi couldn't unlock a copy of it");
     }
 
     static bool HasDissolve(Material m) => m.HasProperty("_EnableDissolve") && m.HasProperty("_DissolveP2PWorldLocal");
@@ -86,8 +94,6 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public void MakeCopyVariant(Material wearer, Material copy, bool atBuild)
     {
         if (!atBuild) KeepRenameSuffix(wearer, copy);
-        if (Locked(copy) && !PortalThry.Unlock(copy))
-            throw new Exception($"Couldn't find the original shader for '{wearer.name}'");
         if (copy.HasProperty("_SphericalDissolveInvert")) copy.SetFloat("_SphericalDissolveInvert", 1);
         // Viewers with shaders blocked get the fallback shader, which ignores the cut.
         copy.SetOverrideTag("VRCFallback", "Hidden");

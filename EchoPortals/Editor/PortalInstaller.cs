@@ -113,6 +113,7 @@ public static class PortalInstaller
         var missing = Needed.Where(b => !anim.GetBoneTransform(b)).ToArray();
         if (missing.Length > 0) throw new Exception("the avatar's humanoid rig needs these bones mapped (Rig tab of the model's import settings): " + string.Join(", ", missing));
         var work = WorkFolder(root);
+        PortalThry.ValidateIfPresent();
         var record = new InstallRecord { avatar = root.name };
 
         foreach (var s in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))

@@ -18,6 +18,7 @@ public static class PortalSwaps
 
     public static string Apply(GameObject root, string matFolder, string swapFolder)
     {
+        PortalThry.ValidateIfPresent();
         Folder = swapFolder; MatFolder = matFolder + "/Swap";
         var log = new System.Text.StringBuilder();
         var unsupported = new HashSet<string>();
@@ -100,7 +101,6 @@ public static class PortalSwaps
         if (PortalShaders.Cut(m) != null) return m;
         if (wearerMats.TryGetValue(m, out var c) && (c || ReferenceEquals(c, null))) return c;   // a destroyed cache entry is re-made
         c = null;
-        EnsureFolder(MatFolder);
         // a material inside a model file (FBX) has no .mat of its own: named after the material, copied in memory
         bool own = src.EndsWith(".mat", StringComparison.OrdinalIgnoreCase);
         var guid = AssetDatabase.AssetPathToGUID(src);

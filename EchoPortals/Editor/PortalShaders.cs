@@ -74,15 +74,51 @@ internal static class PortalShaders
     // third-party properties and Unlit/Color. Only install probes unknowns this way.
     public static IPortalShaderBackend ForInstall(Material m) => For(m) ?? Poiyomi;
 
+    // Only fully detached, unlocked materials may be written, even when refreshing a cache entry.
+    public static Material SaveCopy(Material tmp, string path, Material existing)
+    {
+        if (PortalPoiyomi.Locked(tmp)) throw new InvalidOperationException(PortalPoiyomi.UnlockFailure(tmp));
+        if (existing)
+        {
+            tmp.name = existing.name;
+            EditorUtility.CopySerialized(tmp, existing);
+            EditorUtility.SetDirty(existing);
+            return existing;
+        }
+        tmp.name = System.IO.Path.GetFileNameWithoutExtension(path);
+        AssetDatabase.CreateAsset(tmp, path);
+        return tmp;
+    }
+
     // A null assetPath means an embedded material (e.g. in an FBX). Variants always pass the
     // wearer's asset path, including when splitting copies on a legacy rig.
-    public static bool CopyForInstall(IPortalShaderBackend backend, Material source, string assetPath, string path)
+    public static bool CopyForInstall(IPortalShaderBackend backend, Material source, string assetPath, string path, Material existing = null)
     {
-        if (backend == Poiyomi && PortalPoiyomi.Locked(source))
-            AssetDatabase.CreateAsset(PortalPoiyomi.DetachedCopy(source), path);
-        else if (backend.CopyAssetOnInstall && assetPath != null) return AssetDatabase.CopyAsset(assetPath, path);
-        else AssetDatabase.CreateAsset(new Material(source), path);
+        // A legacy copy variant may itself have been locked since the last install.
+        var input = existing ? existing : source;
+        if (PortalPoiyomi.Locked(input))
+        {
+            var tmp = PortalPoiyomi.DetachedCopy(input, existing ? existing.name : System.IO.Path.GetFileNameWithoutExtension(path));
+            if (!tmp)
+            {
+                Debug.LogWarning("[Echo Portals] " + PortalPoiyomi.UnlockFailure(input), input);
+                return false;
+            }
+            try
+            {
+                EnsureFolder();
+                SaveCopy(tmp, path, existing);
+            }
+            finally { if (!EditorUtility.IsPersistent(tmp)) UnityEngine.Object.DestroyImmediate(tmp); }
+            return true;
+        }
+        if (existing) return true;
+        EnsureFolder();
+        if (backend.CopyAssetOnInstall && assetPath != null) return AssetDatabase.CopyAsset(assetPath, path);
+        AssetDatabase.CreateAsset(new Material(source), path);
         return true;
+
+        void EnsureFolder() => PortalPaths.Ensure(System.IO.Path.GetDirectoryName(path).Replace('\\', '/'));
     }
 
     public static bool TryEnableCut(IPortalShaderBackend backend, Material copy, CutContext context)

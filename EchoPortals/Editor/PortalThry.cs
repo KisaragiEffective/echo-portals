@@ -9,9 +9,31 @@ using UnityEngine;
 public static class PortalThry
 {
     static Type optimizer;
-    static Type Optimizer => optimizer ?? (optimizer = AppDomain.CurrentDomain.GetAssemblies()
-        .Select(a => a.GetType("Thry.ThryEditor.ShaderOptimizer", false)).FirstOrDefault(t => t != null)
-        ?? throw new InvalidOperationException("Poiyomi's shader optimizer (Thry) wasn't found: install Poiyomi"));
+    static Type FindOptimizer() => optimizer ?? (optimizer = AppDomain.CurrentDomain.GetAssemblies()
+        .Select(a => a.GetType("Thry.ThryEditor.ShaderOptimizer", false)).FirstOrDefault(t => t != null));
+    static Type Optimizer => FindOptimizer()
+        ?? throw new InvalidOperationException("Poiyomi's shader optimizer (Thry) wasn't found: install Poiyomi");
+
+    // Check both members before writing install records, controllers or materials.
+    // Projects without Poiyomi can still use lilToon.
+    internal static void ValidateIfPresent()
+    {
+        if (FindOptimizer() is Type type) UnlockApi(type);
+    }
+
+    static (MethodInfo suffix, HashSet<string> duplicated) UnlockApi(Type type)
+    {
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+        var suffix = type.GetMethods(flags).FirstOrDefault(m => m.Name == "GetRenamedPropertySuffix" &&
+            !m.IsGenericMethod && m.ReturnType == typeof(string) && m.GetParameters().Length == 1 &&
+            m.GetParameters()[0].ParameterType == typeof(Material));
+        if (suffix == null)
+            throw new InvalidOperationException("unsupported Thry version: expected public static string ShaderOptimizer.GetRenamedPropertySuffix(Material)");
+        var field = type.GetField("IllegalPropertyRenames", flags);
+        if (field?.FieldType != typeof(HashSet<string>) || !(field.GetValue(null) is HashSet<string> duplicated))
+            throw new InvalidOperationException("unsupported Thry version: expected public static HashSet<string> ShaderOptimizer.IllegalPropertyRenames");
+        return (suffix, duplicated);
+    }
 
     public static bool Lock(Material m)
     {
@@ -32,6 +54,7 @@ public static class PortalThry
     // on unlock if the copy has no AllLockedGUIDS. Never release a shared shader here.
     public static bool Unlock(Material copy)
     {
+        var api = UnlockApi(Optimizer);
         var guid = copy.GetTag("OriginalShaderGUID", false, "");
         var path = string.IsNullOrEmpty(guid) ? "" : AssetDatabase.GUIDToAssetPath(guid);
         var original = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<Shader>(path);
@@ -46,17 +69,18 @@ public static class PortalThry
         // animated properties, except for built-ins that it duplicates instead.
         var suffix = copy.GetTag("thry_locked_rename_suffix", false, "");
         if (string.IsNullOrEmpty(suffix))
-            suffix = (string)Optimizer.GetMethod("GetRenamedPropertySuffix").Invoke(null, new object[] { copy });
+            suffix = (string)api.suffix.Invoke(null, new object[] { copy });
         suffix = "_" + suffix;
-        var duplicated = (HashSet<string>)Optimizer.GetField("IllegalPropertyRenames").GetValue(null);
         var renamed = MaterialEditor.GetMaterialProperties(new UnityEngine.Object[] { copy })
             .Where(p => p != null && p.name.EndsWith(suffix, StringComparison.Ordinal)).ToArray();
         var queue = copy.renderQueue;
         var renderType = copy.GetTag("RenderType", false, "");
+        var fallback = FallbackOverride(copy);
         var keywords = copy.GetTag("OriginalKeywords", false, string.Join(" ", copy.shaderKeywords));
         copy.shader = original;
         copy.renderQueue = queue;
         copy.SetOverrideTag("RenderType", renderType);
+        if (fallback != null) copy.SetOverrideTag("VRCFallback", fallback);
         copy.shaderKeywords = keywords.Split(' ');
         copy.SetOverrideTag("AllLockedGUIDS", "");
         copy.SetOverrideTag("thry_locked_rename_suffix", "");
@@ -75,7 +99,7 @@ public static class PortalThry
             var key = p.name.Substring(0, p.name.Length - suffix.Length);
             if (!copy.HasProperty(key) || copy.GetTag(key + "Animated", false, "") != "2" ||
                 key.EndsWith("UV", StringComparison.Ordinal) || key.EndsWith("Pan", StringComparison.Ordinal) ||
-                duplicated.Contains(key)) continue;
+                api.duplicated.Contains(key)) continue;
             switch (p.type)
             {
                 case MaterialProperty.PropType.Color: copy.SetColor(key, p.colorValue); break;
@@ -93,5 +117,19 @@ public static class PortalThry
         }
         EditorUtility.SetDirty(copy);
         return true;
+    }
+
+    // GetTag also reads shader defaults. Carry over only the material's own override.
+    static string FallbackOverride(Material copy)
+    {
+        using var serialized = new SerializedObject(copy);
+        var tags = serialized.FindProperty("stringTagMap");
+        for (int i = 0; i < tags.arraySize; i++)
+        {
+            var entry = tags.GetArrayElementAtIndex(i);
+            if (entry.FindPropertyRelative("first").stringValue == "VRCFallback")
+                return entry.FindPropertyRelative("second").stringValue;
+        }
+        return null;
     }
 }

@@ -60,6 +60,7 @@ public static class PortalSwapBuild
         var rig = root.Find(PortalBuilder.RigName);
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         if (!rig || !d) return "[Portal] swaps: no rig";
+        PortalThry.ValidateIfPresent();
         string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root);
 
         var copyRoots = PortalExits.Copies(rig);
@@ -193,20 +194,7 @@ public static class PortalSwapBuild
     static Material CutCopy(Material m)
     {
         if (cuts.TryGetValue(m, out var c)) return c;
-        c = null;
-        try
-        {
-            var backend = PortalShaders.For(m);
-            c = Fresh(backend, m, $"{Safe(m.name)} {PortalBuildClips.Key(m)}");
-            if (!PortalShaders.TryEnableCut(backend, c, new CutContext(CutStage.BuildSwap, m, ownDissolve)) || !backend.IsCut(c))
-                throw new Exception("the cut settings didn't stick");
-        }
-        catch (Exception e)
-        {
-            why[m] = e.Message;
-            c = null;   // a half-made cache file stays; the next build overwrites it
-        }
-        return cuts[m] = c;
+        return cuts[m] = Fresh(PortalShaders.For(m), m, $"{Safe(m.name)} {PortalBuildClips.Key(m)}");
     }
 
     // the copy body's version of a cut material: same look, inverted cut, hidden for viewers with shaders blocked
@@ -214,33 +202,34 @@ public static class PortalSwapBuild
     {
         if (copyVariants.TryGetValue(w, out var v) && v) return v;
         // same file name in a Copy folder, like the installer's copy variants (Matches() pairs them by name)
-        v = Fresh(backend, w, Safe(w.name), Folder + "/Copy");
-        backend.MakeCopyVariant(w, v, atBuild: true);
-        return copyVariants[w] = v;
+        return copyVariants[w] = Fresh(backend, w, Safe(w.name), variant: true);
     }
 
     // Let the backend prepare the copy in memory before import. Same file every build; two different
     // sources with one name in one build get their own files.
-    static Material Fresh(IPortalShaderBackend backend, Material src, string fileName, string folder = Folder)
+    static Material Fresh(IPortalShaderBackend backend, Material src, string fileName, bool variant = false)
     {
-        PortalPaths.Ensure(Folder + "/Copy");
-        var path = $"{folder}/{fileName}.mat";
-        for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
-        pathOwner[path] = src;
+        // Unlock failures are fatal even when a blank exit would normally allow an uncut slot.
         var tmp = backend.NewBuildCopy(src);
-        var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
-        if (existing)
+        try
         {
-            var keep = existing.name;
-            EditorUtility.CopySerialized(tmp, existing);
-            existing.name = keep;
-            UnityEngine.Object.DestroyImmediate(tmp);
-            EditorUtility.SetDirty(existing);
-            return existing;
+            if (variant) backend.MakeCopyVariant(src, tmp, atBuild: true);
+            else if (!PortalShaders.TryEnableCut(backend, tmp, new CutContext(CutStage.BuildSwap, src, ownDissolve)) || !backend.IsCut(tmp))
+                throw new Exception("the cut settings didn't stick");
+
+            var folder = variant ? Folder + "/Copy" : Folder;
+            PortalPaths.Ensure(folder);
+            var path = $"{folder}/{fileName}.mat";
+            for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
+            pathOwner[path] = src;
+            return PortalShaders.SaveCopy(tmp, path, AssetDatabase.LoadAssetAtPath<Material>(path));
         }
-        tmp.name = System.IO.Path.GetFileNameWithoutExtension(path);
-        AssetDatabase.CreateAsset(tmp, path);
-        return tmp;
+        catch (Exception e) when (!variant)
+        {
+            why[src] = e.Message;
+            return null;
+        }
+        finally { if (!EditorUtility.IsPersistent(tmp)) UnityEngine.Object.DestroyImmediate(tmp); }
     }
 
     static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));

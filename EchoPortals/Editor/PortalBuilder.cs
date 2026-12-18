@@ -40,6 +40,7 @@ public static class PortalBuilder
         if (root.transform.Find(RigName)) throw new InvalidOperationException("portal rig already built");
 
         // materials: cut-capable copies
+        PortalThry.ValidateIfPresent();
         EnsureFolder(matFolder);
         var copies = new Dictionary<Material, Material>();
         var ownDissolve = new List<string>();
@@ -221,6 +222,7 @@ public static class PortalBuilder
         var exits = PortalExits.All(rig);   // phase 4a: every orange exit gets the new bodies
         var copyRoot = exits[0].Find("Copy");
         foreach (var e in exits) if (!e.Find($"Flip/{hips.name}")) throw new InvalidOperationException($"copied hips not found under {e.name}/Flip");
+        PortalThry.ValidateIfPresent();
         EnsureFolder(matFolder);
         var copies = new Dictionary<Material, Material>(); var ownDissolve = new List<string>();
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
@@ -279,15 +281,11 @@ public static class PortalBuilder
         if (copyVariants.TryGetValue(wearer, out var v) && v) return v;
         var src = AssetDatabase.GetAssetPath(wearer);
         var folder = System.IO.Path.GetDirectoryName(src).Replace('\\', '/') + "/Copy";
-        EnsureFolder(folder);
         var path = $"{folder}/{System.IO.Path.GetFileName(src)}";
         var backend = PortalShaders.ForInstall(wearer);
         v = AssetDatabase.LoadAssetAtPath<Material>(path);
-        if (!v)
-        {
-            PortalShaders.CopyForInstall(backend, wearer, src, path);
-            v = AssetDatabase.LoadAssetAtPath<Material>(path);
-        }
+        if (!PortalShaders.CopyForInstall(backend, wearer, src, path, v)) return Nothing();
+        if (!v) v = AssetDatabase.LoadAssetAtPath<Material>(path);
         backend.MakeCopyVariant(wearer, v, atBuild: false);
         return copyVariants[wearer] = v;
     }
