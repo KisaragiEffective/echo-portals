@@ -145,5 +145,5 @@ public static partial class PortalMirror
     }
 
     static string Unlinked(HashSet<SkinnedMeshRenderer> unlinked, int blendCurves, Transform root) => unlinked.Count == 0 ? "" :
-        $"; {blendCurves} blendshape curves of {string.Join(", ", unlinked.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))} (another skin has its name, so it has no BlendShape Link)";
+        $"; {blendCurves} blendshape curves of {string.Join(", ", unlinked.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))} (no BlendShape Link: VRCFury would find another mesh of that name or the copy itself)";
 }

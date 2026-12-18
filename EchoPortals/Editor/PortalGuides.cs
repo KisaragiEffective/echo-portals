@@ -149,6 +149,6 @@ public static class PortalGuides
         }
         int kept = done.Count(x => x.EndsWith(" (kept)"));
         return $"blendshape links on {roots.Count} copies: {done.Count - kept} new, {kept} kept" +
-               (unlinked.Count > 0 ? $"; no link for {string.Join(", ", unlinked)}: another skin has the same name, so its blendshape animations are copied at build instead (face tracking isn't linked on it)" : "");
+               (unlinked.Count > 0 ? $"; no link for {string.Join(", ", unlinked)}: VRCFury would link another mesh of that name (or the copy itself), so its blendshape animations are copied at build instead (face tracking isn't linked on it)" : "");
     }
 }
