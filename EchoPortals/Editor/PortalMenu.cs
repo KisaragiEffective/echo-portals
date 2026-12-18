@@ -49,21 +49,39 @@ public static class PortalMenu
     }
 
     // Portal off: the blue frame follows the head, turned as the avatar root is at install (PortalBuilder.AlignSdf turns SDF
-    // face directions into that space), so the bodies' bounds hold you and the cut plane is D in front of your face, out of
-    // reach. Portal on switches the constraint off and puts the frame back at its portal (clip curves added at build,
-    // PortalBuildBounds.FollowCurves; IsActive alone would leave the head's pose on the frame). Rest values = the on pose.
-    public static VRCParentConstraint Follow(Transform root, Transform frame)
+    // face directions into that space), so the bodies' bounds hold you. Portal on switches the constraint off and puts the
+    // frame back at its portal (clip curves added at build, PortalBuildBounds.Follow; IsActive alone would leave the head's
+    // pose on the frame). Rest values = the on pose.
+    // The cut is a cylinder along the frame's z (radius up to the Size slider's 1.2 m, from D - 1 out), and a skinned mesh's
+    // space ignores scale, so it doesn't grow with a scaled avatar. The frame therefore sits Lift above the head (turning
+    // with the head; at build it follows a point under the head, PortalBuildBounds.Follow, so the lift also grows with an
+    // avatar scaled up in game): every point of the body is closer to the head than its reach, so it stays at least
+    // Lift - reach (>= 1.5 m, more on a scaled-up avatar) from the cylinder's axis, whichever way the head turns. keepTurn: an existing follow on the head keeps the turn it got at install (its SDF faces were turned to it).
+    public static VRCParentConstraint Follow(Transform root, Transform frame, bool keepTurn = false)
     {
         var anim = root.GetComponent<Animator>();
         var head = anim && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Head) : null;
         if (!head) throw new InvalidOperationException("the avatar's humanoid rig has no head bone");
         if (!frame.TryGetComponent<VRCParentConstraint>(out var c)) c = frame.gameObject.AddComponent<VRCParentConstraint>();
+        var turn = keepTurn && c.Sources.Count == 1 && c.Sources[0].SourceTransform == head ? c.Sources[0].ParentRotationOffset
+            : (Quaternion.Inverse(head.rotation) * root.rotation).eulerAngles;
+        var lift = head.InverseTransformVector(root.up * Lift(anim, head));
         c.Sources.Clear();
-        c.Sources.Add(new VRCConstraintSource(head, 1f, Vector3.zero, (Quaternion.Inverse(head.rotation) * root.rotation).eulerAngles));
+        c.Sources.Add(new VRCConstraintSource(head, 1f, lift, turn));
         c.GlobalWeight = 1; c.SolveInLocalSpace = false; c.Locked = true; c.FreezeToWorld = false; c.RebakeOffsetsWhenUnfrozen = false; c.IsActive = true;
         c.PositionAtRest = new Vector3(0, 0, -PortalBuilder.D); c.RotationAtRest = Vector3.zero;
         EditorUtility.SetDirty(c);
         return c;
+    }
+
+    // how far above the head the portal-off frame sits (world units at install): the body's reach from the head (farthest
+    // humanoid bone, +10% for mesh past the bones) plus the widest cut (1.2 m) and a margin
+    public static float Lift(Animator anim, Transform head)
+    {
+        float reach = 0;
+        foreach (HumanBodyBones b in Enum.GetValues(typeof(HumanBodyBones)))
+            if (b != HumanBodyBones.LastBone && anim.GetBoneTransform(b) is Transform t) reach = Mathf.Max(reach, Vector3.Distance(t.position, head.position));
+        return reach * 1.1f + PortalBuilder.RingRadius * PortalSize.Max + 0.3f;
     }
 
     // test hook: true = ignore toggles on the avatar and always use VRCFury's public API

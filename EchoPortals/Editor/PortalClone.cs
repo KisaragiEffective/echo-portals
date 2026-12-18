@@ -125,8 +125,9 @@ public static class PortalClone
 
         // shown only while "Clone <i>" is on: the four objects rest inactive, their insides rest ON with frames in place
         foreach (var t in new[] { body, clone.Find("Copy"), cA.Find("Ring"), cB.Find("Ring"), cB.Find("Flip"), cB.Find("Copy") }) t.gameObject.SetActive(true);
-        PortalBuilder.Frame(cA).localPosition = new Vector3(0, 0, -PortalBuilder.D);
-        PortalBuilder.Frame(cB).localPosition = new Vector3(0, 0, -PortalBuilder.D);
+        // whole local pose: the blue frame it was copied from may have been moved and turned by its head follow (VRChat
+        // constraints run in edit mode), and a turned frame would cut beside the clone's ring
+        foreach (var f in new[] { PortalBuilder.Frame(cA), PortalBuilder.Frame(cB) }) f.SetLocalPositionAndRotation(new Vector3(0, 0, -PortalBuilder.D), Quaternion.identity);
         foreach (var t in new[] { clone, cA, cB }) t.gameObject.SetActive(false);
         var show = PortalMenu.Clip(clipFolder, "Clone" + index, c => { foreach (var t in new[] { clone, cA, cB }) Set(c, P(t), typeof(GameObject), "m_IsActive", 1); });
 

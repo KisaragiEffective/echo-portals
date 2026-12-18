@@ -451,7 +451,8 @@ public static class PortalBuilder
     // Poiyomi SDF face shading (_LightingMode 8) reads its forward / left directions in object space, which for a skinned
     // mesh is its root bone. The portal body's root bone becomes the frame, which (portal off) rides your head turned like the
     // avatar root at install (PortalMenu.Follow). So the portal copy of the material gets the original directions re-expressed
-    // in that space: same face shading as before install while the portal is off. skin = the wearer with its ORIGINAL root bone.
+    // in that space: while the portal is off the face is shaded as before install in the install pose, and the shading then
+    // turns with the head (before install it turned with the mesh's own root bone). skin = the wearer with its ORIGINAL root bone.
     // done: portal material -> the rotation it got (a material shared by skins with differently turned root bones keeps the
     // first and is reported).
     public static void AlignSdf(SkinnedMeshRenderer skin, Material[] portalMats, Transform root, Dictionary<Material, Quaternion> done, StringBuilder report)
