@@ -11,13 +11,33 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     // by shader name: Thry-locked shaders drop the properties of features that are off (an uncut locked material has no _EnableDissolve)
     public bool Recognizes(Material m) => m && m.shader && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
 
-    public bool IsCut(Material m) =>
-        m && m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
+    // A cut material carries the override tag EchoPortalsCut = wearer | copy. Tags survive Instantiate, CopySerialized, Thry
+    // lock / unlock and VRCFury's material clones, and they are part of a build copy's key (PortalBuildClips.MaterialId).
+    public const string CutTag = "EchoPortalsCut";
+    public const string WearerSide = "wearer", CopySide = "copy";
+    static string Side(Material m) => m ? m.GetTag(CutTag, false, "") : "";
+    // patched or SPS-patched locked shaders lose the family name; any locked shader with the tag is Echo's
+    public static bool Tagged(Material m)
+    {
+        var side = Side(m);
+        return (side == WearerSide || side == CopySide) && m.shader
+            && (m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 || m.shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal));
+    }
+    public static void SetSide(Material m, bool copy) { m.SetOverrideTag(CutTag, copy ? CopySide : WearerSide); EditorUtility.SetDirty(m); }
+
+    // 0.2.4 and older: the cut was Poiyomi's own Dissolve (a negative spherical radius = ring-limited, which only Echo
+    // sets). Migration only. A legacy copy that a later Echo tagged still counts: its dissolve still cuts.
+    public static bool LegacyCut(Material m) => m && DissolveCut(m);
+    static bool DissolveCut(Material m) =>
+        m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
         && m.HasProperty("_EnableDissolve") && m.GetFloat("_EnableDissolve") == 1;
 
-    // Install swap keys historically read the value even if the shader no longer lists it: the material's saved value
+    public bool IsCut(Material m) => Tagged(m) || LegacyCut(m);
+
+    // Legacy install swap keys historically read the value even if the shader no longer lists it: the material's saved value
     // (read from the asset, since GetFloat on a name the shader lacks logs an error, e.g. after a Thry rename).
     public bool Inverted(Material m, bool checkProperty = true) =>
+        Tagged(m) ? Side(m) == CopySide :
         m.HasProperty("_SphericalDissolveInvert") ? m.GetFloat("_SphericalDissolveInvert") > 0.5f : !checkProperty && SavedFloat(m, "_SphericalDissolveInvert") > 0.5f;
 
     static float SavedFloat(Material m, string property)
@@ -100,10 +120,12 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
             c.shader = UnlitReplacement();
             c.SetColor("_Color", col); c.SetFloat("_ShadingEnabled", 0);
             Dissolve(c); c.renderQueue = q;
+            SetSide(c, copy: false);
             return;
         }
         if (context.Conflicts != null && c.HasProperty("_EnableDissolve") && c.GetFloat("_EnableDissolve") > 0.5f) context.Conflicts.Add(m.name);
         Dissolve(c);
+        SetSide(c, copy: false);
         if (context.Stage == CutStage.BuildSwap)
         {
             if (c.HasProperty("_SphericalDissolveInvert")) c.SetFloat("_SphericalDissolveInvert", 0);   // wearer side
@@ -115,6 +137,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     {
         if (!atBuild) KeepRenameSuffix(wearer, copy);
         if (copy.HasProperty("_SphericalDissolveInvert")) copy.SetFloat("_SphericalDissolveInvert", 1);
+        SetSide(copy, copy: true);
         // Viewers with shaders blocked get the fallback shader, which ignores the cut.
         copy.SetOverrideTag("VRCFallback", "Hidden");
         EditorUtility.SetDirty(copy);
