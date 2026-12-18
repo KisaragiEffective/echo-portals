@@ -4,8 +4,8 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.3-beta.3** fixes lost locked shaders on older Poiyomi 9.x projects, on top of lilToon support with a cyan edge glow, including avatars that mix lilToon and Poiyomi. In-game tests so far used Poiyomi avatars, including SPS. Other players could see the portals too.
-lilToon has passed Unity play mode and upload build steps. It hasn't been tested in VRChat yet. This is an early prototype. Back up your project before you install.
+**Status: v0.2.3** works with Poiyomi and lilToon (with a cyan edge glow on the lilToon cut), including avatars that mix both, and with outfits, hair and ears attached by Modular Avatar. It also fixes lost locked shaders on older Poiyomi 9.x projects. Tested in VRChat on Poiyomi avatars (including SPS) and on BOOTH lilToon avatars with Modular Avatar outfits. Other players could see the portals too.
+This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
 
@@ -221,10 +221,14 @@ but they still count toward the performance rank.
   goes through the first orange ring (the contact limit doesn't allow more).
 - Two meshes with the same name under different parents both go through (for example two hair prefabs that both have
   a mesh named `Back`). The second one's copy gets its parent path added, the parts joined with ` - ` (for example
-  `Back (Hair B)`). It gets no VRCFury face link (VRCFury finds meshes by name), so its copy doesn't follow that mesh's
-  blendshape animations or face tracking yet: Echo copies the animations at build, but when VRCFury's blendshape
-  optimizer runs it has already removed the copy's blendshapes, and the copy keeps its resting shape. Two meshes with
-  the same name and the same parent path can't be told apart: the second is left out and named in the report.
+  `Back (Hair B)`). Two meshes with the same name and the same parent path can't be told apart: the second is left out
+  and named in the report.
+- Copies follow your face and blendshapes through a VRCFury face link, which finds meshes by name and takes the one
+  with the shortest path. When that would be another mesh of that name, or the copy itself (a mesh nested deeper than
+  Echo's copy folder, about 17 or more characters of parent path, as in many outfit folders), the copy gets no link.
+  Echo copies that mesh's blendshape animations to it at build instead, but visemes, eyelids and face tracking don't
+  reach it, and if a blendshape optimizer (such as VRCFury's) removes the copy's blendshapes first, the copy keeps its
+  resting shape. The install report names these meshes.
 - Installing again without deleting `Generated/<avatar name>` leaves numbered material copies behind. They work, but
   they're clutter.
 - Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
