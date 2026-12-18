@@ -203,7 +203,11 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
             c.SetFloat("_Mode", 1);
             c.SetFloat("_AlphaForceOpaque", 0);
             c.SetFloat("_Cutoff", 0.5f);
-            c.renderQueue = 2450;
+            // Opaque -> cutout moves the material from the geometry queue (2000) to alpha test (2450). Keep its offset from
+            // 2000 so materials that rely on their order (a face at 1998 drawn before a mask at 2000) keep it, and stay in
+            // the opaque range (<= 2500) so depth and shadows still work. A material at the default 2000 still gets 2450.
+            var q = c.renderQueue;
+            c.renderQueue = q >= 2450 ? Mathf.Min(q, 2500) : Mathf.Clamp(q + 450, 2001, 2500);
             c.SetOverrideTag("RenderType", "TransparentCutout");
         }
         else if (c.HasProperty("_AlphaForceOpaque")) c.SetFloat("_AlphaForceOpaque", 0);
