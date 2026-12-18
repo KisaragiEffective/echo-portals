@@ -123,23 +123,29 @@ public static partial class PortalMirror
         copiesOf = PortalBuilder.CopiesByWearer(copyRoots, wearer, root);
         exitCopiesOf = PortalBuilder.CopiesByWearer(PortalExits.All(rig).Select(e => e.Find("Copy")).Where(c => c), wearer, root);
         unlinked = new HashSet<SkinnedMeshRenderer>(wearer.Where(s => s.sharedMesh && s.sharedMesh.blendShapeCount > 0 && PortalBuilder.LinkFindsOtherSkin(s, root, rig)));
+        // by blendshape NAME: a build tool (VRCFury's blendshape optimizer) may have given wearer and copy different meshes
         foreach (var s in unlinked)
-            foreach (var c in copiesOf[s].Where(c => c.sharedMesh == s.sharedMesh))
-                for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
+            foreach (var c in copiesOf[s].Where(c => c.sharedMesh))
+                for (int i = 0; i < s.sharedMesh.blendShapeCount; i++)
+                {
+                    int ci = c.sharedMesh.GetBlendShapeIndex(s.sharedMesh.GetBlendShapeName(i));
+                    if (ci >= 0) c.SetBlendShapeWeight(ci, s.GetBlendShapeWeight(i));
+                }
         return wearer;
     }
 
     static IEnumerable<string> Paths(IEnumerable<SkinnedMeshRenderer> rs, Transform root) => rs.Select(r => AnimationUtility.CalculateTransformPath(r.transform, root));
 
-    // a blendshape curve of an unlinked wearer: the same curve on each of its copies that shares the mesh (what BlendShape
-    // Link would have done); returns how many copy curves it set
+    // a blendshape curve of an unlinked wearer: the same curve on each of its copies that has a blendshape of that name
+    // (what BlendShape Link would have done); returns how many copy curves it set
     static int Blend(AnimationClip clip, EditorCurveBinding b, SkinnedMeshRenderer s, HashSet<SkinnedMeshRenderer> unlinked,
         Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform root, Dictionary<EditorCurveBinding, AnimationCurve> blends)
     {
         if (!unlinked.Contains(s) || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return 0;
         var curve = AnimationUtility.GetEditorCurve(clip, b);
         int n = 0;
-        foreach (var c in copiesOf[s].Where(c => c.sharedMesh == s.sharedMesh))
+        var shape = b.propertyName.Substring("blendShape.".Length);
+        foreach (var c in copiesOf[s].Where(c => c.sharedMesh && c.sharedMesh.GetBlendShapeIndex(shape) >= 0))
         { blends[EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(c.transform, root), b.type, b.propertyName)] = curve; n++; }
         return n;
     }
