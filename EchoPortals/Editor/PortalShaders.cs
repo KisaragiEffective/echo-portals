@@ -123,6 +123,10 @@ internal static class PortalShaders
 
     public static bool TryEnableCut(IPortalShaderBackend backend, Material copy, CutContext context)
     {
+        // A Material Variant takes its shader from its parent, so switching the copy to Echo's shader wouldn't stick (a
+        // variant's lilToon copy stayed uncut: "the cut settings didn't stick" at build). Flatten the copy first: it keeps
+        // every value it shows now and stops following the parent. The source stays a variant.
+        if (copy.parent) copy.parent = null;
         backend.PrepareCut(copy, context);
         if (!backend.CanCut(copy, context)) return false;
         backend.EnableCut(copy, context);
