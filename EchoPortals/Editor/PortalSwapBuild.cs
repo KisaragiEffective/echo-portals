@@ -109,8 +109,9 @@ public static class PortalSwapBuild
                 if (PortalShaders.NeedsCut(wm))
                 {
                     if (Cut(wm, out var c)) { mats[i] = wm = c; changed = true; restSlots++; }
-                    // the installer couldn't cut this slot either (blank on the copy): stays as it always was
-                    else if (exit1 && i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i])) continue;
+                    // Keep the old Poiyomi exception. A blank exit can predate a switch to supported lilToon.
+                    else if (PortalShaders.Named(wm) == PortalShaders.Poiyomi && exit1 &&
+                             i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i])) continue;
                     else { failed.Add($"'{wm.name}' on {P(s.transform)}, slot {i}, resting (a toggle that's on by default?): {Why(wm)}"); continue; }
                 }
                 foreach (var (r, wl) in copiesOf[s])

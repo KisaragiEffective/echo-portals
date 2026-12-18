@@ -161,9 +161,25 @@ public static class PortalShaderPatch
         {
             var map = PortalBuildClips.MapFor(avatar);
             var root = avatar.transform;
-            var bodies = new HashSet<string>(avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-                .Where(s => s.rootBone && (s.rootBone.name == "FrameA" || s.rootBone.name == "FrameB"))
-                .Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)));
+            var bodies = new HashSet<string>();
+            bool hasLilToon = false;
+            foreach (var s in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (!s.rootBone || (s.rootBone.name != "FrameA" && s.rootBone.name != "FrameB")) continue;
+                var path = AnimationUtility.CalculateTransformPath(s.transform, root);
+                bodies.Add(path);
+                // A later build step could have replaced a resting slot after swap conversion.
+                var mats = s.sharedMaterials;
+                for (int i = 0; i < mats.Length; i++)
+                {
+                    var m = mats[i];
+                    if (!PortalShaders.LilToon.Recognizes(m)) continue;
+                    hasLilToon = true;
+                    if (PortalShaders.Cut(m) == null)
+                        throw new Exception($"uncut lilToon material '{m.name}' on {path}, slot {i}, resting: " +
+                            (PortalSwapBuild.Why(m) ?? "the portal cut is missing after material conversion. Check the build steps and reimport Assets/EchoPortals/Shaders/lilToon."));
+                }
+            }
             var uncut = new HashSet<string>();
             foreach (var clip in PortalBuildClips.Clips(d))
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
@@ -173,9 +189,13 @@ public static class PortalShaderPatch
                     // couldn't convert = part of the body that never goes through the portal: stop the build instead of shipping it
                     if (bodies.Contains(b.path))
                         foreach (var k in frames)
-                            if (k.value is Material um && PortalShaders.NeedsCut(um))
+                        {
+                            if (!(k.value is Material um)) continue;
+                            if (PortalShaders.LilToon.Recognizes(um)) hasLilToon = true;
+                            if (PortalShaders.NeedsCut(um))
                                 uncut.Add($"'{um.name}' on {b.path}, {b.propertyName.Replace("m_Materials.Array.data", "slot ")}, clip '{clip.name}'" +
                                           (PortalSwapBuild.Why(um) is string w ? $": {w}" : ": not converted (did the material swap step run?)"));
+                        }
                     bool changed = false;
                     for (int i = 0; i < frames.Length; i++)
                         if (frames[i].value is Material m) { var c = BuildCopy(m); if (c != m) { frames[i].value = c; changed = true; keys++; } }
@@ -189,6 +209,9 @@ public static class PortalShaderPatch
             // ring size: with the Size slider the animator drives the property from 0 (smallest); an install from before the
             // slider has no curve for it, so its patched materials must sit at the 1x value or the cut would be half the ring
             bool sized = PortalBuildClips.Clips(d).Any(c => AnimationUtility.GetCurveBindings(c).Any(b => b.propertyName == "material." + SizeProp));
+            // lilToon skips patching, so these can be shared authoring materials. Never resize them in place.
+            if (!sized && hasLilToon)
+                throw new Exception("this Echo Portals install has no Size slider. For lilToon portal parts, remove and install again so the cut matches the ring.");
             foreach (var c in buildCopies.Values.Where(c => c && c.HasProperty(SizeProp)).Distinct())
             { c.SetFloat(SizeProp, sized ? 0f : PortalSize.DefaultSlider); EditorUtility.SetDirty(c); }
         }

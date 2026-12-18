@@ -95,8 +95,8 @@ internal static class PortalShaders
     public static bool SharedControl(string property) =>
         property == "material." + PortalShaderPatch.SizeProp || property == "material." + PortalShaderPatch.HideProp;
 
-    // Only scan swap keys when a Dissolve curve could belong to lilToon. A renderer can
-    // start entirely on Poiyomi and switch to lilToon in a different clip.
+    // A material from either family can arrive via a swap in a different clip.
+    // Mirror and Check must agree about which curves belong to the cut.
     public static Func<Renderer, EditorCurveBinding, bool> PrivateCurves(AnimationClip[] clips)
     {
         var swaps = new Lazy<ILookup<string, Material>>(() =>
@@ -105,27 +105,23 @@ internal static class PortalShaders
              where b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)
              from key in AnimationUtility.GetObjectReferenceCurve(clip, b)
              let m = key.value as Material
-             where LilToon.Recognizes(m)
+             where m != null
              select (b.path, m)).ToLookup(x => x.path, x => x.m));
 
         return (renderer, binding) =>
         {
             string property = binding.propertyName;
             if (SharedControl(property)) return false; // Size and Hide are mirrored by Echo itself
-            if (LilToon.OwnsCurve(property))
-                return renderer.sharedMaterials.Any(LilToon.Recognizes) || swaps.Value.Contains(binding.path);
-            if (!Poiyomi.OwnsCurve(property)) return false;
+            if (!LilToon.OwnsCurve(property) && !Poiyomi.OwnsCurve(property)) return false;
 
-            // Poiyomi reserves every name containing Dissolve. A native lilToon vector
-            // component (e.g. material._DissolveParams.z) must still reach a mixed copy.
-            var materials = renderer.sharedMaterials;
-            if (property.StartsWith("material._Dissolve", StringComparison.Ordinal))
-            {
-                string name = property.Substring("material.".Length).Split('.')[0];
-                if (materials.Any(m => LilToon.Recognizes(m) && m.HasProperty(name)) ||
-                    swaps.Value[binding.path].Any(m => m.HasProperty(name))) return false;
-            }
-            // Preserve the old Poiyomi exclusion on a currently blank or unknown body.
+            var materials = renderer.sharedMaterials.Concat(swaps.Value[binding.path]);
+            if (LilToon.OwnsCurve(property)) return materials.Any(LilToon.Recognizes);
+
+            // Poiyomi reserves every name containing Dissolve. Prefer a real lilToon
+            // property, including layer vectors such as material._Main2ndDissolveParams.z.
+            string name = property.Substring("material.".Length).Split('.')[0];
+            if (materials.Any(m => LilToon.Recognizes(m) && m.HasProperty(name))) return false;
+            // Preserve the old Poiyomi exclusion on a blank or unknown body.
             return !materials.Any(LilToon.Recognizes) || materials.Any(m => For(m) == Poiyomi);
         };
     }

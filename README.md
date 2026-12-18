@@ -4,8 +4,8 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.3-beta.1** adds lilToon support (Poiyomi and lilToon, mixed too). Still an early prototype. It works in game on the test avatars, SPS included,
-and people in the instance see it too. Expect rough edges, and back up your project before you install.
+**Status: v0.2.3-beta.1** adds lilToon support, including avatars that mix lilToon and Poiyomi. In-game tests so far used Poiyomi avatars, including SPS. Other players could see the portals too.
+lilToon has passed Unity play mode and upload build steps. It hasn't been tested in VRChat yet. This is an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
 
@@ -174,8 +174,9 @@ Your Poiyomi install itself never changes. Echo Portals is not affiliated with P
 
 Install lilToon in the Unity project before you set up Echo Portals. Echo uses lilToon's installed shader
 blocks to draw the avatar. The cut works with **Opaque, Cutout, Transparent, One Pass Transparent,
-Two Pass Transparent and Multi**, each with or without Outline. The shaders were tested with lilToon
-1.10.3 and 2.3.x. The mixed-avatar build was tested with 2.3.4.
+Two Pass Transparent and Multi**, each with or without Outline. We tested **lilToon 2.3.4** on a mixed
+avatar in Unity play mode and through the upload build steps. For **1.10.3**, we tested the shaders only.
+In-game tests so far used Poiyomi. We haven't tested lilToon in VRChat yet.
 
 The portal cut leaves lilToon's own Dissolve settings and animations intact. A dissolve on your sleeve
 also plays on the part coming out of the other ring. The cut has no edge glow on lilToon.
