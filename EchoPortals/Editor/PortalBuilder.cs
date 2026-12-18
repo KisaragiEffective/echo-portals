@@ -31,7 +31,8 @@ public static class PortalBuilder
 
     // Copy renderers are named after their wearer skin; the mirror, check, swaps, clone, full portaling and face links find
     // them by that name. When another skin already holds the name (two outfits with a mesh called "Back"), the copy gets a
-    // qualified name, the skin's name plus its parent path: "Back (Lovely Long Hair)". The first holder keeps the plain name,
+    // qualified name, the skin's name plus its parent path: "Back (Hair B)" when two hair prefabs both have a mesh named
+    // "Back" (parent path parts joined with " - "). The first holder keeps the plain name,
     // as before (until 0.2.3 the second skin was left out). No '/' (Transform.Find and clip paths would split it).
     public static string QualifiedName(Transform skin, Transform root)
     {
@@ -49,25 +50,42 @@ public static class PortalBuilder
     }
 
     // wearer portal body -> its copy renderer in one copy container (an exit's, clone's, twin's or reverse copy's "Copy").
-    // The qualified name first, then the plain name; a copy belongs to one wearer only, and a plain name two unmatched
-    // wearers share is left unmatched (the check reports it) instead of guessing.
+    // During a build the pairs recorded before any tool ran are used (PortalRootBones.Record: MA Bone Proxy or a renamed
+    // outfit root can't break them). Otherwise by name: the qualified name first, then the plain name (two unmatched
+    // wearers with one plain name: the one sharing the copy's mesh), then an unclaimed copy of that name and mesh.
+    // A copy belongs to one wearer only; anything still unmatched is left out (the check reports it) instead of guessing.
     public static Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer> CopyPairs(Transform copyRoot, IEnumerable<SkinnedMeshRenderer> wearers, Transform root)
     {
         var pairs = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();
         if (!copyRoot) return pairs;
         var claimed = new HashSet<SkinnedMeshRenderer>();
-        SkinnedMeshRenderer At(string n) { var t = copyRoot.Find(n); return t ? t.GetComponent<SkinnedMeshRenderer>() : null; }
         var list = wearers.Where(w => w).Distinct().ToList();
-        foreach (var w in list)
+        var recorded = PortalRootBones.RecordedCopies(root);
+        if (recorded != null)
+            foreach (var w in list)
+            {
+                if (!recorded.TryGetValue(w, out var cs)) continue;
+                var c = cs.FirstOrDefault(x => x && x.transform.parent == copyRoot);
+                if (c && claimed.Add(c)) pairs[w] = c;
+            }
+        SkinnedMeshRenderer At(string n) { var t = copyRoot.Find(n); var c = t ? t.GetComponent<SkinnedMeshRenderer>() : null; return c && !claimed.Contains(c) ? c : null; }
+        foreach (var w in list.Where(w => !pairs.ContainsKey(w)))
         {
             var c = At(QualifiedName(w.transform, root));
             if (c && claimed.Add(c)) pairs[w] = c;
         }
         foreach (var g in list.Where(w => !pairs.ContainsKey(w)).GroupBy(w => w.name))
         {
-            if (g.Count() != 1) continue;
             var c = At(g.Key);
-            if (c && claimed.Add(c)) pairs[g.First()] = c;
+            if (!c) continue;
+            var w = g.Count() == 1 ? g.First() : g.Where(x => x.sharedMesh && x.sharedMesh == c.sharedMesh).ToList() is var same && same.Count == 1 ? same[0] : null;
+            if (w && claimed.Add(c)) pairs[w] = c;
+        }
+        foreach (var w in list.Where(w => !pairs.ContainsKey(w) && w.sharedMesh))
+        {
+            var cands = copyRoot.Cast<Transform>().Select(t => t.GetComponent<SkinnedMeshRenderer>())
+                .Where(c => c && !claimed.Contains(c) && c.sharedMesh == w.sharedMesh && (c.name == w.name || c.name.StartsWith(w.name + " (", StringComparison.Ordinal))).ToList();
+            if (cands.Count == 1 && claimed.Add(cands[0])) pairs[w] = cands[0];
         }
         return pairs;
     }
@@ -81,14 +99,15 @@ public static class PortalBuilder
         return all;
     }
 
-    // VRCFury's BlendShape Link finds its base skin by NAME (the shortest path among skins with that name). For a wearer
-    // whose name another of the avatar's own skins (outside the rig) also has, that can be the other skin: then the face link
-    // is skipped and the build mirrors the wearer's blendshape animations onto its copies instead (PortalMirror).
+    // VRCFury's BlendShape Link finds its base skin by NAME: the shortest path among ALL skins with that name, Echo's own
+    // copies included. That can be another of the avatar's skins (two meshes named "Back"), or the wearer's own copy when
+    // the wearer sits deeper than "Portal/PortalB/Copy/" (the copy would then link to itself). Then the face link is
+    // skipped and the build mirrors the wearer's blendshape animations onto its copies instead (PortalMirror).
     public static bool LinkFindsOtherSkin(SkinnedMeshRenderer wearer, Transform root, Transform rig)
     {
         bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         var first = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-            .Where(s => s.name == wearer.name && (!rig || !s.transform.IsChildOf(rig)) && (s == wearer || !EditorOnly(s.transform)))
+            .Where(s => s.name == wearer.name && (s == wearer || !EditorOnly(s.transform)))
             .OrderBy(s => AnimationUtility.CalculateTransformPath(s.transform, root).Length).FirstOrDefault();
         return first && first != wearer;
     }

@@ -107,7 +107,7 @@ public static class PortalClone
         clone.SetPositionAndRotation(root.transform.position + side, root.transform.rotation);
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
-        // the clone's copies keep exit 1's names: paired like every copy ("Back (Lovely Long Hair)" next to "Back")
+        // the clone's copies keep exit 1's names: paired like every copy ("Back (Hair B)" next to "Back")
         var cloneOf = PortalBuilder.CopyPairs(clone.Find("Copy"), wearer, root.transform).ToDictionary(kv => kv.Value, kv => kv.Key);
         int skins = 0;
         foreach (var s in clone.Find("Copy").GetComponentsInChildren<SkinnedMeshRenderer>(true))

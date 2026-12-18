@@ -24,7 +24,7 @@ public static class PortalCheck
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA")
             .ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root));
-        // copies are paired by name (PortalBuilder.CopyPairs: a qualified "Back (Lovely Long Hair)" next to a plain "Back")
+        // copies are paired by name (PortalBuilder.CopyPairs: a qualified "Back (Hair B)" next to a plain "Back")
         var exit1 = PortalBuilder.CopyPairs(copyRoot, wearer.Values, root);
         string CopyPath(SkinnedMeshRenderer s) => exit1.TryGetValue(s, out var c) ? AnimationUtility.CalculateTransformPath(c.transform, root) : null;
         var wearerOfCopy = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();

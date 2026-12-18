@@ -26,11 +26,18 @@ public static class PortalRootBones
         public Transform frame, probe;
         public Bounds bounds;
         public bool offscreen;
-        public Mesh mesh; public bool boneless;
+        public Mesh mesh; public bool boneless, editorOnly;
     }
 
     static GameObject owner;
+    static bool building;
     static readonly List<Body> bodies = new List<Body>();
+    // wearer -> its copies in every copy container, paired once before any tool moves or renames anything
+    static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> recordedCopies;
+
+    // the recorded pairs while this avatar builds (and in play mode afterwards, for the check); null otherwise
+    public static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> RecordedCopies(Transform root) =>
+        owner && root && owner == root.gameObject && (building || Application.isPlaying) ? recordedCopies : null;
     static readonly List<string> notes = new List<string>();
 
     // what the last build of this avatar had to put back, or couldn't (for the play-mode check)
@@ -53,10 +60,11 @@ public static class PortalRootBones
 
     public static void Record(GameObject avatar)
     {
-        owner = avatar; bodies.Clear(); notes.Clear();
+        owner = avatar; bodies.Clear(); notes.Clear(); recordedCopies = null; building = false;
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         if (!rig) return;
+        bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (!IsFrame(r.rootBone, rig)) continue;
@@ -64,9 +72,13 @@ public static class PortalRootBones
             {
                 r = r, path = P(r.transform, root), frame = r.rootBone, probe = r.probeAnchor, bounds = r.localBounds,
                 offscreen = r.updateWhenOffscreen, mesh = r.sharedMesh, boneless = r.bones.Length == 0,
-                meshSettings = MeshSettingsOn(r.transform, root),
+                meshSettings = MeshSettingsOn(r.transform, root), editorOnly = EditorOnly(r.transform),
             });
         }
+        // pair every wearer with its copies now, while names and parents are as installed (by name; RecordedCopies is null)
+        var wearers = bodies.Where(b => b.frame.name == "FrameA" && !b.r.transform.IsChildOf(rig)).Select(b => b.r).ToList();
+        recordedCopies = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearers, root);
+        building = true;
         // copies whose wearer isn't a portal body in the scene any more (a prefab revert, a re-imported outfit, a hand edit)
         var orphans = OrphanCopies(avatar);
         if (orphans.Count > 0)
@@ -131,10 +143,18 @@ public static class PortalRootBones
 
     static void Lost(List<Body> lost, string when)
     {
-        if (lost.Count == 0) return;
-        Warn($"WARNING: {when}, another tool removed or merged these portal renderers, so they aren't cut and their copies may " +
-             $"stay visible: {string.Join(", ", lost.Select(b => b.path))}. Mesh-merging optimizers aren't supported on portal parts.");
+        var tagged = lost.Where(b => b.editorOnly).ToList();
+        if (tagged.Count > 0)
+            Warn($"WARNING: these portal parts are tagged EditorOnly, so the build ({when}) removed them, but their copies still " +
+                 $"ship: {string.Join(", ", tagged.Select(b => b.path))}. Untag them, or remove Echo Portals and install it again.");
+        var other = lost.Where(b => !b.editorOnly).ToList();
+        if (other.Count > 0)
+            Warn($"WARNING: {when}, another tool removed or merged these portal renderers, so they aren't cut and their copies may " +
+                 $"stay visible: {string.Join(", ", other.Select(b => b.path))}. Mesh-merging optimizers aren't supported on portal parts.");
     }
+
+    // the last Echo step is done: the recorded pairs are for this build (and the play-mode check) only
+    public static void EndBuild(GameObject avatar) { if (owner == avatar) building = false; }
 
     // right after NDMF (Modular Avatar runs there)
     public static void AfterNdmf(GameObject avatar)
@@ -203,4 +223,11 @@ public sealed class PortalRootBonesAfterNdmf : IVRCSDKPreprocessAvatarCallback
         catch (Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers after NDMF: " + e.Message); }
         return true;
     }
+}
+
+// after Echo's last step (the bounds step at 99900): edits outside a build pair copies by name again
+public sealed class PortalRootBonesEnd : IVRCSDKPreprocessAvatarCallback
+{
+    public int callbackOrder => 999999;
+    public bool OnPreprocessAvatar(GameObject avatar) { PortalRootBones.EndBuild(avatar); return true; }
 }

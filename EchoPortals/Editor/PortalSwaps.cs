@@ -66,7 +66,7 @@ public static class PortalSwaps
                         var cf = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = CopyOf(k.value as Material) }).ToArray();
                         foreach (var copyRoot in copyRoots)   // every exit's copy (phase 4a) + clone bodies / clone exits (4b)
                         {
-                            // paired by name: a qualified "Back (Lovely Long Hair)" next to a plain "Back"
+                            // paired by name: a qualified "Back (Hair B)" next to a plain "Back"
                             var copy = pairsIn[copyRoot].TryGetValue(skin, out var cr) ? cr.transform : null;
                             if (!copy) continue;
                             // a clone body / the full-portaling twin is cut like the wearer: it wears the wearer's portal materials

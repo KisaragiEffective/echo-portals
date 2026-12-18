@@ -19,7 +19,7 @@ public static partial class PortalMirror
         if (!rig) return "no rig";
         var copyRoots = PortalExits.Copies(rig);   // exit 1 + extra exits (phase 4a)
         if (copyRoots.Count == 0) throw new Exception("portal rig has no PortalB/Copy");
-        // copies are paired by name (PortalBuilder.CopyPairs: "Back (Lovely Long Hair)" next to "Back"); unlinked: see Blend
+        // copies are paired by name (PortalBuilder.CopyPairs: "Back (Hair B)" next to "Back"); unlinked: see Blend
         var wearer = Pairs(root, rig, copyRoots, out var copiesOf, out var exitCopiesOf, out var unlinked);
         var blends = new Dictionary<EditorCurveBinding, AnimationCurve>(); int blendCurves = 0;
         var byPath = wearer.ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root));
