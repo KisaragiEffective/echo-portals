@@ -120,7 +120,7 @@ public static class PortalRootBones
             var unpaired = named.FirstOrDefault(s => !pairs.ContainsKey(s));
             list.Add(was ? $"'{c.name}' (your '{P(was.transform, root)}' has root bone '{(was.rootBone ? was.rootBone.name : "none")}', not FrameA)"
                    : unpaired ? $"'{c.name}' (your '{P(unpaired.transform, root)}' has that name but can't be matched to it: rename it or its parents back to what they were at install)"
-                   : named.Count > 0 ? $"'{c.name}' (the mesh it was made for is gone; your '{P(named[0].transform, root)}' of that name has its own copy)"
+                   : named.Count > 0 ? $"'{c.name}' (the mesh it was made for is gone; or, if a parent was renamed, it was made for your '{P(named[0].transform, root)}', which now uses another copy of that name)"
                    : $"'{c.name}' (no mesh of that name found)");
         }
         return list;

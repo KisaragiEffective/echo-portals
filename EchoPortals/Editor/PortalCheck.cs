@@ -118,7 +118,7 @@ public static class PortalCheck
                                          : $"NOT PORTAL BODIES but can be shown ({outside.Count}, never cut or copied): {string.Join(", ", outside)}");
         // portal bodies another tool took off Echo's frame (PortalRootBones): the install made them, the build lost them
         var orphans = PortalRootBones.OrphanCopies(avatar);
-        if (orphans.Count > 0) sb.AppendLine($"WARNING LOST PORTAL BODIES ({orphans.Count}): their copy exists, but the mesh isn't on Echo's frame, so it's never cut: {string.Join("; ", orphans)}");
+        if (orphans.Count > 0) sb.AppendLine($"WARNING LOST PORTAL BODIES ({orphans.Count}): their copy exists, but the mesh isn't on Echo's frame, so it's never cut: {string.Join("; ", orphans)}. Remove Echo Portals from the avatar and install it again.");
         var cutOff = PortalRootBones.CutButNotBodies(avatar);
         if (cutOff.Count > 0) sb.AppendLine($"WARNING CUT MATERIAL OFF THE FRAME ({cutOff.Count}): these meshes wear a portal material but aren't portal bodies (another tool changed their root bone?): {string.Join(", ", cutOff)}");
         foreach (var note in PortalRootBones.NotesFor(avatar)) sb.AppendLine("last build: " + note);
