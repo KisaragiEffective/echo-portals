@@ -234,8 +234,10 @@ but they still count toward the performance rank.
   goes through the first orange ring (the contact limit doesn't allow more).
 - A plug that is part of a lilToon portal mesh (the plug component points at a body mesh) is cut at the ring like the
   rest of you. Its copy bends toward sockets once the plug's base is through blue; while it is only partly through, the
-  part that comes out of orange stays straight. Set up the plug before installing (or install again after), so the
-  mesh wears Echo's lilToon; otherwise the build stops and says so. Poiyomi plug meshes like this aren't tested.
+  part that comes out of orange stays straight. The mesh must wear Echo's lilToon (EchoPortals/lilToon...): set up the
+  plug before installing, or install again after; a material that a VRCFury Toggle swaps onto it must be switched to
+  EchoPortals/lilToon by hand. Otherwise the build stops and says so. On a Poiyomi plug mesh like this, the copy's plug
+  stays straight (the build warns).
 - Two meshes with the same name under different parents both go through (for example two hair prefabs that both have
   a mesh named `Back`). The second one's copy gets its parent path added, the parts joined with ` - ` (for example
   `Back (Hair B)`). Two meshes with the same name and the same parent path can't be told apart: the second is left out
