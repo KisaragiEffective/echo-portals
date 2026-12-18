@@ -222,8 +222,9 @@ but they still count toward the performance rank.
 - Two meshes with the same name under different parents both go through (for example two hair prefabs that both have
   a mesh named `Back`). The second one's copy gets its parent path added, the parts joined with ` - ` (for example
   `Back (Hair B)`). Two meshes with the same name and the same parent path can't be told apart: the second is left out
-  and named in the report. If you rename or move one of them after installing, Echo still pairs each with its own copy
-  (by mesh, then by order in the hierarchy, so two copies of one prefab, like a pair of earrings, stay paired too).
+  and named in the report. If you rename one of their parents after installing, Echo still pairs each with its own copy
+  (by mesh, then by order in the hierarchy, so two copies of one prefab, like a pair of earrings, stay paired too, as
+  long as you don't also swap their order).
 - Copies follow your face and blendshapes through a VRCFury face link, which finds meshes by name and takes the one
   with the shortest path. When that would be another mesh of that name, or the copy itself (a mesh nested deeper than
   Echo's shortest copy folder, `Portal/Twin/Copy/`, so 17 or more characters of parent path, as in many outfit
