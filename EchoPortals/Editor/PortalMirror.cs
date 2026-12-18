@@ -137,8 +137,11 @@ public static partial class PortalMirror
             {
                 // a blendshape optimizer (VRCFury's) baked the copy's blendshapes away before this step, because nothing
                 // animated them yet. The installer gave the copy its wearer's mesh: give it the wearer's build mesh again,
-                // which keeps the shapes the wearer's animations use (same bones, so only when nothing else changed)
-                if (c.sharedMesh != s.sharedMesh && PortalRootBones.SameRecordedMesh(root, s, c) && SameLayout(s, c)) { c.sharedMesh = s.sharedMesh; sharedMeshes++; }
+                // which keeps the shapes the wearer's animations use. Only when the copy lacks one of the wearer's shapes
+                // and nothing else changed: same bones by name and the same UVs (a UV atlas on the wearer alone would
+                // scramble the copy's textures). Bindposes may differ: VRCFury's Armature Link rewrites them, and the
+                // copy's bones are copies of the avatar's bones, so the wearer's bindposes fit them.
+                if (c.sharedMesh != s.sharedMesh && PortalRootBones.SameRecordedMesh(root, s, c) && LacksShape(s, c) && SameLayout(s, c)) { c.sharedMesh = s.sharedMesh; sharedMeshes++; }
                 // by blendshape NAME: wearer and copy can still have different meshes here
                 for (int i = 0; i < s.sharedMesh.blendShapeCount; i++)
                 {
@@ -152,10 +155,26 @@ public static partial class PortalMirror
 
     static int sharedMeshes;
 
-    // the wearer's mesh fits the copy's skinning: same vertices, sub-meshes and bones
-    static bool SameLayout(SkinnedMeshRenderer s, SkinnedMeshRenderer c) =>
-        s.sharedMesh.vertexCount == c.sharedMesh.vertexCount && s.sharedMesh.subMeshCount == c.sharedMesh.subMeshCount &&
-        s.bones.Length == c.bones.Length && s.sharedMesh.bindposes.Length == c.sharedMesh.bindposes.Length;
+    // the copy's mesh is missing a blendshape the wearer's mesh has (what an optimizer does to an unanimated copy)
+    static bool LacksShape(SkinnedMeshRenderer s, SkinnedMeshRenderer c)
+    {
+        for (int i = 0; i < s.sharedMesh.blendShapeCount; i++)
+            if (c.sharedMesh.GetBlendShapeIndex(s.sharedMesh.GetBlendShapeName(i)) < 0) return true;
+        return false;
+    }
+
+    // the wearer's mesh fits the copy's skinning and textures: same vertices, sub-meshes, bone names (per index) and UVs
+    static bool SameLayout(SkinnedMeshRenderer s, SkinnedMeshRenderer c)
+    {
+        Mesh a = s.sharedMesh, b = c.sharedMesh;
+        if (a.vertexCount != b.vertexCount || a.subMeshCount != b.subMeshCount || s.bones.Length != c.bones.Length ||
+            a.bindposes.Length != b.bindposes.Length) return false;
+        for (int i = 0; i < s.bones.Length; i++)
+            if ((s.bones[i] ? s.bones[i].name : null) != (c.bones[i] ? c.bones[i].name : null)) return false;
+        var ua = new List<Vector2>(); var ub = new List<Vector2>();
+        a.GetUVs(0, ua); b.GetUVs(0, ub);
+        return ua.SequenceEqual(ub);
+    }
 
     static IEnumerable<string> Paths(IEnumerable<SkinnedMeshRenderer> rs, Transform root) => rs.Select(r => AnimationUtility.CalculateTransformPath(r.transform, root));
 
