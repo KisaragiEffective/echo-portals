@@ -110,11 +110,12 @@ public sealed class PortalMirrorBuild : IVRCSDKPreprocessAvatarCallback
 public static partial class PortalMirror
 {
     // wearer portal bodies that have a copy on exit 1, every copy of each (all exits, clone, twin, reverse copy), the
-    // exits' copies alone, and the wearers whose face link was skipped (another skin has their name, PortalGuides.LinkFace);
-    // those get their resting blendshape weights copied here
+    // exits' copies alone, and per wearer its copies without a working face link (decided before VRCFury ran,
+    // PortalRootBones.DecideLinks; outside a build: the wearers whose link PortalGuides.LinkFace skips). Those copies get
+    // their wearer's resting blendshape weights here, and its blendshape animations in Blend.
     static List<SkinnedMeshRenderer> Pairs(Transform root, Transform rig, List<Transform> copyRoots,
         out Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, out Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> exitCopiesOf,
-        out HashSet<SkinnedMeshRenderer> unlinked)
+        out Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> unlinked)
     {
         var bodies = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
@@ -122,34 +123,58 @@ public static partial class PortalMirror
         var wearer = bodies.Where(exit1.ContainsKey).ToList();
         copiesOf = PortalBuilder.CopiesByWearer(copyRoots, wearer, root);
         exitCopiesOf = PortalBuilder.CopiesByWearer(PortalExits.All(rig).Select(e => e.Find("Copy")).Where(c => c), wearer, root);
-        unlinked = new HashSet<SkinnedMeshRenderer>(wearer.Where(s => s.sharedMesh && s.sharedMesh.blendShapeCount > 0 && PortalBuilder.LinkFindsOtherSkin(s, root, rig)));
-        // by blendshape NAME: a build tool (VRCFury's blendshape optimizer) may have given wearer and copy different meshes
-        foreach (var s in unlinked)
-            foreach (var c in copiesOf[s].Where(c => c.sharedMesh))
+        var linked = PortalRootBones.LinkedCopies(root);
+        var all = copiesOf;
+        unlinked = wearer.Where(s => s.sharedMesh && s.sharedMesh.blendShapeCount > 0)
+            .Select(s => (s, cs: linked != null ? all[s].Where(c => !linked.Contains(c)).ToList()
+                                : PortalBuilder.LinkFindsOtherSkin(s, root, rig) ? all[s] : new List<SkinnedMeshRenderer>()))
+            .Where(x => x.cs.Count > 0).ToDictionary(x => x.s, x => x.cs);
+        sharedMeshes = 0;
+        foreach (var kv in unlinked)
+        {
+            var s = kv.Key;
+            foreach (var c in kv.Value.Where(c => c.sharedMesh))
+            {
+                // a blendshape optimizer (VRCFury's) baked the copy's blendshapes away before this step, because nothing
+                // animated them yet. The installer gave the copy its wearer's mesh: give it the wearer's build mesh again,
+                // which keeps the shapes the wearer's animations use (same bones, so only when nothing else changed)
+                if (c.sharedMesh != s.sharedMesh && PortalRootBones.SameRecordedMesh(root, s, c) && SameLayout(s, c)) { c.sharedMesh = s.sharedMesh; sharedMeshes++; }
+                // by blendshape NAME: wearer and copy can still have different meshes here
                 for (int i = 0; i < s.sharedMesh.blendShapeCount; i++)
                 {
                     int ci = c.sharedMesh.GetBlendShapeIndex(s.sharedMesh.GetBlendShapeName(i));
                     if (ci >= 0) c.SetBlendShapeWeight(ci, s.GetBlendShapeWeight(i));
                 }
+            }
+        }
         return wearer;
     }
+
+    static int sharedMeshes;
+
+    // the wearer's mesh fits the copy's skinning: same vertices, sub-meshes and bones
+    static bool SameLayout(SkinnedMeshRenderer s, SkinnedMeshRenderer c) =>
+        s.sharedMesh.vertexCount == c.sharedMesh.vertexCount && s.sharedMesh.subMeshCount == c.sharedMesh.subMeshCount &&
+        s.bones.Length == c.bones.Length && s.sharedMesh.bindposes.Length == c.sharedMesh.bindposes.Length;
 
     static IEnumerable<string> Paths(IEnumerable<SkinnedMeshRenderer> rs, Transform root) => rs.Select(r => AnimationUtility.CalculateTransformPath(r.transform, root));
 
     // a blendshape curve of an unlinked wearer: the same curve on each of its copies that has a blendshape of that name
     // (what BlendShape Link would have done); returns how many copy curves it set
-    static int Blend(AnimationClip clip, EditorCurveBinding b, SkinnedMeshRenderer s, HashSet<SkinnedMeshRenderer> unlinked,
+    static int Blend(AnimationClip clip, EditorCurveBinding b, SkinnedMeshRenderer s, Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> unlinked,
         Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform root, Dictionary<EditorCurveBinding, AnimationCurve> blends)
     {
-        if (!unlinked.Contains(s) || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return 0;
+        if (!unlinked.TryGetValue(s, out var copies) || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return 0;
         var curve = AnimationUtility.GetEditorCurve(clip, b);
         int n = 0;
         var shape = b.propertyName.Substring("blendShape.".Length);
-        foreach (var c in copiesOf[s].Where(c => c.sharedMesh && c.sharedMesh.GetBlendShapeIndex(shape) >= 0))
+        foreach (var c in copies.Where(c => c.sharedMesh && c.sharedMesh.GetBlendShapeIndex(shape) >= 0))
         { blends[EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(c.transform, root), b.type, b.propertyName)] = curve; n++; }
         return n;
     }
 
-    static string Unlinked(HashSet<SkinnedMeshRenderer> unlinked, int blendCurves, Transform root) => unlinked.Count == 0 ? "" :
-        $"; {blendCurves} blendshape curves of {string.Join(", ", unlinked.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))} (no BlendShape Link: VRCFury would find another mesh of that name or the copy itself)";
+    static string Unlinked(Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> unlinked, int blendCurves, Transform root) => unlinked.Count == 0 ? "" :
+        $"; {blendCurves} blendshape curves onto {unlinked.Values.Sum(v => v.Count)} copies of {string.Join(", ", unlinked.Keys.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))} " +
+        "(no working BlendShape Link: VRCFury would find another mesh of that name or the copy itself)" +
+        (sharedMeshes > 0 ? $"; {sharedMeshes} of them given their wearer's build mesh (a blendshape optimizer had removed their blendshapes)" : "");
 }

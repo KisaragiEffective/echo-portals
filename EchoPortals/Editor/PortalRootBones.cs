@@ -35,9 +35,19 @@ public static class PortalRootBones
     // wearer -> its copies in every copy container, paired once before any tool moves or renames anything
     static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> recordedCopies;
 
+    // copies whose Echo face link (VRCFury BlendShape Link) finds their own wearer, decided once right before VRCFury runs
+    static HashSet<SkinnedMeshRenderer> linkedCopies;
+    // the mesh each portal body and copy had before any tool ran
+    static readonly Dictionary<SkinnedMeshRenderer, Mesh> recordedMesh = new Dictionary<SkinnedMeshRenderer, Mesh>();
+
+    static bool Current(Transform root) => owner && root && owner == root.gameObject && (building || Application.isPlaying);
     // the recorded pairs while this avatar builds (and in play mode afterwards, for the check); null otherwise
-    public static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> RecordedCopies(Transform root) =>
-        owner && root && owner == root.gameObject && (building || Application.isPlaying) ? recordedCopies : null;
+    public static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> RecordedCopies(Transform root) => Current(root) ? recordedCopies : null;
+    // the copies with a working face link in this build (null: not decided, outside a build or before -10990)
+    public static HashSet<SkinnedMeshRenderer> LinkedCopies(Transform root) => Current(root) ? linkedCopies : null;
+    // wearer and copy had the same mesh before any tool ran (as the installer made them)
+    public static bool SameRecordedMesh(Transform root, SkinnedMeshRenderer wearer, SkinnedMeshRenderer copy) =>
+        Current(root) && recordedMesh.TryGetValue(wearer, out var a) && recordedMesh.TryGetValue(copy, out var b) && a && a == b;
     static readonly List<string> notes = new List<string>();
 
     // what the last build of this avatar had to put back, or couldn't (for the play-mode check)
@@ -60,7 +70,7 @@ public static class PortalRootBones
 
     public static void Record(GameObject avatar)
     {
-        owner = avatar; bodies.Clear(); notes.Clear(); recordedCopies = null; building = false;
+        owner = avatar; bodies.Clear(); notes.Clear(); recordedCopies = null; linkedCopies = null; recordedMesh.Clear(); building = false;
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         if (!rig) return;
@@ -78,6 +88,7 @@ public static class PortalRootBones
         // pair every wearer with its copies now, while names and parents are as installed (by name; RecordedCopies is null)
         var wearers = bodies.Where(b => b.frame.name == "FrameA" && !b.r.transform.IsChildOf(rig)).Select(b => b.r).ToList();
         recordedCopies = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearers, root);
+        foreach (var b in bodies) recordedMesh[b.r] = b.mesh;
         building = true;
         // copies whose wearer isn't a portal body in the scene any more (a prefab revert, a re-imported outfit, a hand edit)
         var orphans = OrphanCopies(avatar);
@@ -159,8 +170,9 @@ public static class PortalRootBones
                  $"stay visible: {string.Join(", ", other.Select(b => b.path))}. Mesh-merging optimizers aren't supported on portal parts.");
     }
 
-    // the last Echo step is done: the recorded pairs are for this build (and the play-mode check) only
-    public static void EndBuild(GameObject avatar) { if (owner == avatar) building = false; }
+    // the build is over (PortalLog.End: the last build callback, or an Echo step that stopped it): the recorded pairs are
+    // for this build (and the play-mode check) only; edits outside a build pair copies by name again
+    public static void EndBuild() => building = false;
 
     // right after NDMF (Modular Avatar runs there)
     public static void AfterNdmf(GameObject avatar)
@@ -180,6 +192,46 @@ public static class PortalRootBones
             Warn("WARNING: during NDMF (before VRCFury) something other than Modular Avatar Mesh Settings changed these portal " +
                  "renderers; Echo put its frame back: " + string.Join(", ", other.Select(m => $"{m.b.path} ({m.was})")));
         Lost(lost, "during NDMF (before VRCFury)");
+    }
+
+    // Right before VRCFury, on the hierarchy it will see: which copies have a face link that finds their own wearer
+    // (VRCFury's BlendShape Link takes the shortest path of that name, PortalBuilder.LinkFindsOtherSkin). The mirror
+    // (99800) copies the wearer's blendshape animations to every other copy. A link of Echo's that would find another
+    // mesh or the copy itself (an older install, or a rename or move since installing) is emptied for this build.
+    public static void DecideLinks(GameObject avatar)
+    {
+        if (!owner || owner != avatar || recordedCopies == null) return;
+        var root = avatar.transform;
+        var rig = root.Find(PortalBuilder.RigName);
+        var wearerOf = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();
+        foreach (var kv in recordedCopies) if (kv.Key) foreach (var c in kv.Value) if (c) wearerOf[c] = kv.Key;
+        var works = new Dictionary<SkinnedMeshRenderer, bool>();
+        bool Works(SkinnedMeshRenderer w) => works.TryGetValue(w, out var ok) ? ok : works[w] = !PortalBuilder.LinkFindsOtherSkin(w, root, rig);
+        var linked = new HashSet<SkinnedMeshRenderer>();
+        var dropped = new List<string>();
+        foreach (var copyRoot in PortalExits.Copies(rig))
+        {
+            var broken = new List<SkinnedMeshRenderer>();
+            foreach (var (_, baseName, skins) in PortalGuides.Links(copyRoot))
+                foreach (var s in skins)
+                {
+                    if (!s || !wearerOf.TryGetValue(s, out var w) || !w) continue;   // not a copy Echo paired: left as it is
+                    if (w.name == baseName && Works(w)) linked.Add(s);
+                    else broken.Add(s);
+                }
+            if (broken.Count == 0) continue;
+            PortalGuides.Unlink(copyRoot, broken, false);
+            dropped.AddRange(broken.Select(s => P(s.transform, root)));
+        }
+        linkedCopies = linked;
+        if (dropped.Count > 0)
+        {
+            var line = $"face links: {dropped.Count} of Echo's links would find another mesh of that name or the copy itself, so " +
+                       "this build leaves them out and copies the wearer's blendshape animations instead (reinstall to clean them up): " +
+                       string.Join(", ", dropped);
+            notes.Add(line);
+            Debug.Log("[Portal] " + line);
+        }
     }
 
     // later checks: nothing should move them any more
@@ -227,13 +279,9 @@ public sealed class PortalRootBonesAfterNdmf : IVRCSDKPreprocessAvatarCallback
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
         try { PortalRootBones.AfterNdmf(avatar); }
         catch (Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers after NDMF: " + e.Message); }
+        // without a decision the mirror decides by name at 99800, as before
+        try { PortalRootBones.DecideLinks(avatar); }
+        catch (Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the face links: " + e.Message); }
         return true;
     }
-}
-
-// after Echo's last step (the bounds step at 99900): edits outside a build pair copies by name again
-public sealed class PortalRootBonesEnd : IVRCSDKPreprocessAvatarCallback
-{
-    public int callbackOrder => 999999;
-    public bool OnPreprocessAvatar(GameObject avatar) { PortalRootBones.EndBuild(avatar); return true; }
 }

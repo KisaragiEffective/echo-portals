@@ -111,6 +111,7 @@ public static class PortalGuides
         var contentField = vfType.GetField("content", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
         var done = new List<string>();
         var unlinked = new List<string>();
+        int stale = 0;
         // the link's base is the WEARER's name (VRCFury finds it by name); a copy may have a qualified name of its own
         var wearers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
@@ -128,6 +129,8 @@ public static class PortalGuides
                 {
                     var wp = AnimationUtility.CalculateTransformPath(w.transform, root.transform);
                     if (!unlinked.Contains(wp)) unlinked.Add(wp);
+                    // an older install (before 0.2.3) linked it anyway, to that other mesh: remove that link
+                    stale += Unlink(copyRoot, new[] { copy }, true);
                     continue;
                 }
                 // existing link for this skin? (only one wearer per name gets a link, see above, so the base name is enough)
@@ -149,6 +152,57 @@ public static class PortalGuides
         }
         int kept = done.Count(x => x.EndsWith(" (kept)"));
         return $"blendshape links on {roots.Count} copies: {done.Count - kept} new, {kept} kept" +
-               (unlinked.Count > 0 ? $"; no link for {string.Join(", ", unlinked)}: VRCFury would link another mesh of that name (or the copy itself), so its copy isn't linked: Echo copies its blendshape animations at build, but if VRCFury's blendshape optimizer runs the copy keeps its resting shape (no face tracking on it either)" : "");
+               (unlinked.Count > 0 ? $"; no link for {string.Join(", ", unlinked)}: VRCFury would link another mesh of that name (or the copy itself), so its copy isn't linked: Echo copies its blendshape animations to it at build (and its wearer's build mesh, when a blendshape optimizer removed the copy's blendshapes), but visemes, eyelids and face tracking don't reach it" : "") +
+               (stale > 0 ? $"; {stale} old links to the wrong mesh removed" : "");
+    }
+
+    // VRCFury's types, found by name (no hard reference): the component, its content field, BlendShape Link and LinkSkin
+    static (System.Type vf, System.Reflection.FieldInfo content, System.Type link, System.Type skin) VfTypes()
+    {
+        var vf = System.Type.GetType("VF.Model.VRCFury, VRCFury");
+        var link = System.Type.GetType("VF.Model.Feature.BlendShapeLink, VRCFury");
+        var skin = System.Type.GetType("VF.Model.Feature.BlendShapeLink+LinkSkin, VRCFury");
+        var content = vf?.GetField("content", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        return vf == null || link == null || skin == null || content == null ? default : (vf, content, link, skin);
+    }
+
+    // the BlendShape Links on a copy container: the component, its base name and the renderers it links (none without VRCFury)
+    public static List<(Component comp, string baseName, List<SkinnedMeshRenderer> skins)> Links(Transform copyRoot)
+    {
+        var res = new List<(Component, string, List<SkinnedMeshRenderer>)>();
+        var t = VfTypes();
+        if (t.vf == null || !copyRoot) return res;
+        foreach (var c in copyRoot.GetComponents(t.vf))
+        {
+            var f = c ? t.content.GetValue(c) : null;
+            if (f == null || f.GetType() != t.link) continue;
+            var skins = ((System.Collections.IList)t.link.GetField("linkSkins").GetValue(f)).Cast<object>()
+                .Select(s => s == null ? null : t.skin.GetField("renderer").GetValue(s) as SkinnedMeshRenderer).ToList();
+            res.Add((c, (string)t.link.GetField("baseObj").GetValue(f), skins));
+        }
+        return res;
+    }
+
+    // Take these copies out of the links on a copy container. A link left with nothing to link is removed when remove is
+    // set (install), else left empty (a build: VRCFury does nothing for it). Returns how many links changed.
+    public static int Unlink(Transform copyRoot, ICollection<SkinnedMeshRenderer> copies, bool remove)
+    {
+        var t = VfTypes();
+        int n = 0;
+        foreach (var (c, _, skins) in Links(copyRoot))
+        {
+            if (!skins.Any(copies.Contains)) continue;
+            var list = (System.Collections.IList)t.link.GetField("linkSkins").GetValue(t.content.GetValue(c));
+            for (int i = list.Count - 1; i >= 0; i--)
+                if (list[i] != null && t.skin.GetField("renderer").GetValue(list[i]) is SkinnedMeshRenderer r && copies.Contains(r)) list.RemoveAt(i);
+            n++;
+            if (remove && list.Count == 0)
+            {
+                try { Object.DestroyImmediate(c); continue; }
+                catch (System.Exception) { }   // part of a prefab: keep the empty link
+            }
+            EditorUtility.SetDirty(c);
+        }
+        return n;
     }
 }

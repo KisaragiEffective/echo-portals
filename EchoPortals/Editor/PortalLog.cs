@@ -105,6 +105,7 @@ public static class PortalLog
 
     public static void End(string result)
     {
+        if (result != null) PortalRootBones.EndBuild();
         if (file == null) return;
         if (result != null) Write($"---- {result} ({errors} error(s) during the build) ----");
         Application.logMessageReceivedThreaded -= OnLog;
