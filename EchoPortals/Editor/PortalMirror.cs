@@ -10,7 +10,7 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // like hair styles, renderer on/off, material property animations like tattoos/decals/glow) is mirrored onto its copy,
 // so the copy that comes out of B matches what's going into A. Blendshapes are handled by VRCFury BlendShape Link and
 // material swaps by PortalSwaps (install) and PortalSwapBuild (build, 90). Properties owned by the cut are never mirrored.
-public static class PortalMirror
+public static partial class PortalMirror
 {
     public static string Apply(GameObject avatar)
     {
@@ -19,22 +19,11 @@ public static class PortalMirror
         if (!rig) return "no rig";
         var copyRoots = PortalExits.Copies(rig);   // exit 1 + extra exits (phase 4a)
         if (copyRoots.Count == 0) throw new Exception("portal rig has no PortalB/Copy");
-        var bodies = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
-        // copies are paired by name (PortalBuilder.CopyPairs: "Back (Lovely Long Hair)" next to "Back")
-        var exit1 = PortalBuilder.CopyPairs(copyRoots[0], bodies, root);
-        var wearer = bodies.Where(exit1.ContainsKey).ToList();
+        // copies are paired by name (PortalBuilder.CopyPairs: "Back (Lovely Long Hair)" next to "Back"); unlinked: see Blend
+        var wearer = Pairs(root, rig, copyRoots, out var copiesOf, out var exitCopiesOf, out var unlinked);
+        var blends = new Dictionary<EditorCurveBinding, AnimationCurve>(); int blendCurves = 0;
         var byPath = wearer.ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root));
-        var copiesOf = PortalBuilder.CopiesByWearer(copyRoots, wearer, root);
-        var exitCopiesOf = PortalBuilder.CopiesByWearer(PortalExits.All(rig).Select(e => e.Find("Copy")).Where(c => c), wearer, root);
-        IEnumerable<string> Paths(IEnumerable<SkinnedMeshRenderer> rs) => rs.Select(r => AnimationUtility.CalculateTransformPath(r.transform, root));
-        IEnumerable<string> CopyPaths(SkinnedMeshRenderer s) => Paths(copiesOf[s]);
-        // wearers whose face link was skipped (VRCFury would find another skin by that name): blendshapes mirrored here
-        var unlinked = new HashSet<SkinnedMeshRenderer>(wearer.Where(s => s.sharedMesh && s.sharedMesh.blendShapeCount > 0 && PortalBuilder.LinkFindsOtherSkin(s, root, rig)));
-        foreach (var s in unlinked)
-            foreach (var c in copiesOf[s].Where(c => c.sharedMesh == s.sharedMesh))
-                for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
-        int blendCurves = 0;
+        IEnumerable<string> CopyPaths(SkinnedMeshRenderer s) => Paths(copiesOf[s], root);
 
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         var clips = PortalBuildClips.Clips(d);
@@ -43,8 +32,7 @@ public static class PortalMirror
         int added = 0, clipsTouched = 0;
         foreach (var clip in clips)
         {
-            var adds = new Dictionary<EditorCurveBinding, AnimationCurve>();
-            var blends = new Dictionary<EditorCurveBinding, AnimationCurve>();
+            var adds = new Dictionary<EditorCurveBinding, AnimationCurve>(); blends.Clear();
             void Add(EditorCurveBinding b, AnimationCurve c)
             {
                 // two sources for one copy object (its own toggle + a parent toggle): visible only if both say so
@@ -57,20 +45,12 @@ public static class PortalMirror
                 {
                     bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && !privateCurve(s, b);
                     bool onOff = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled";
-                    if (!mat && !onOff && unlinked.Contains(s) && b.type == typeof(SkinnedMeshRenderer) && b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal))
-                    {
-                        // the same blendshape on every copy that shares the mesh (what BlendShape Link would have done)
-                        var bc = AnimationUtility.GetEditorCurve(clip, b);
-                        foreach (var c in copiesOf[s].Where(c => c.sharedMesh == s.sharedMesh))
-                        { blends[EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(c.transform, root), b.type, b.propertyName)] = bc; blendCurves++; }
-                        continue;
-                    }
-                    if (!mat && !onOff) continue;
+                    if (!mat && !onOff) { blendCurves += Blend(clip, b, s, unlinked, copiesOf, root, blends); continue; }
                     var curve = AnimationUtility.GetEditorCurve(clip, b);
                     // full portaling's hide switch: only the orange exits' copies go with your normal set (they show what
                     // went into blue); the clone, the reverse copy and the orange-cut twin have their own switching
                     var targets = b.propertyName == "material." + PortalShaderPatch.HideProp
-                        ? Paths(exitCopiesOf[s])
+                        ? Paths(exitCopiesOf[s], root)
                         : CopyPaths(s);
                     foreach (var cp in targets) Add(EditorCurveBinding.FloatCurve(cp, b.type, b.propertyName), curve);
                 }
@@ -93,13 +73,11 @@ public static class PortalMirror
                 AnimationUtility.SetEditorCurve(target, kv.Key, existing != null ? Min(existing, kv.Value) : kv.Value);
                 added++;
             }
-            foreach (var kv in blends) AnimationUtility.SetEditorCurve(target, kv.Key, kv.Value);
-            clipsTouched++;
+            foreach (var kv in blends) AnimationUtility.SetEditorCurve(target, kv.Key, kv.Value); clipsTouched++;
         }
         int rewired = PortalBuildClips.Rewire(d, map);
         AssetDatabase.SaveAssets();
-        return $"[Portal] mirror: {added} curves onto the copy in {clipsTouched} clips ({map.Count} build clones of the avatar's own clips, {rewired} motions rewired)" +
-               (unlinked.Count > 0 ? $"; {blendCurves} blendshape curves of {string.Join(", ", unlinked.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))} (another skin has its name, so it has no BlendShape Link)" : "");
+        return $"[Portal] mirror: {added} curves onto the copy in {clipsTouched} clips ({map.Count} build clones of the avatar's own clips, {rewired} motions rewired)" + Unlinked(unlinked, blendCurves, root);
     }
 
     // pointwise minimum at the union of key times (on/off and most property curves are constants)
@@ -126,4 +104,46 @@ public sealed class PortalMirrorBuild : IVRCSDKPreprocessAvatarCallback
             return false;
         }
     }
+}
+
+// Pairing and the blendshape fallback (kept here so the steps above keep their line numbers in build-log stack traces).
+public static partial class PortalMirror
+{
+    // wearer portal bodies that have a copy on exit 1, every copy of each (all exits, clone, twin, reverse copy), the
+    // exits' copies alone, and the wearers whose face link was skipped (another skin has their name, PortalGuides.LinkFace);
+    // those get their resting blendshape weights copied here
+    static List<SkinnedMeshRenderer> Pairs(Transform root, Transform rig, List<Transform> copyRoots,
+        out Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, out Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> exitCopiesOf,
+        out HashSet<SkinnedMeshRenderer> unlinked)
+    {
+        var bodies = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
+        var exit1 = PortalBuilder.CopyPairs(copyRoots[0], bodies, root);
+        var wearer = bodies.Where(exit1.ContainsKey).ToList();
+        copiesOf = PortalBuilder.CopiesByWearer(copyRoots, wearer, root);
+        exitCopiesOf = PortalBuilder.CopiesByWearer(PortalExits.All(rig).Select(e => e.Find("Copy")).Where(c => c), wearer, root);
+        unlinked = new HashSet<SkinnedMeshRenderer>(wearer.Where(s => s.sharedMesh && s.sharedMesh.blendShapeCount > 0 && PortalBuilder.LinkFindsOtherSkin(s, root, rig)));
+        foreach (var s in unlinked)
+            foreach (var c in copiesOf[s].Where(c => c.sharedMesh == s.sharedMesh))
+                for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
+        return wearer;
+    }
+
+    static IEnumerable<string> Paths(IEnumerable<SkinnedMeshRenderer> rs, Transform root) => rs.Select(r => AnimationUtility.CalculateTransformPath(r.transform, root));
+
+    // a blendshape curve of an unlinked wearer: the same curve on each of its copies that shares the mesh (what BlendShape
+    // Link would have done); returns how many copy curves it set
+    static int Blend(AnimationClip clip, EditorCurveBinding b, SkinnedMeshRenderer s, HashSet<SkinnedMeshRenderer> unlinked,
+        Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform root, Dictionary<EditorCurveBinding, AnimationCurve> blends)
+    {
+        if (!unlinked.Contains(s) || b.type != typeof(SkinnedMeshRenderer) || !b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal)) return 0;
+        var curve = AnimationUtility.GetEditorCurve(clip, b);
+        int n = 0;
+        foreach (var c in copiesOf[s].Where(c => c.sharedMesh == s.sharedMesh))
+        { blends[EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(c.transform, root), b.type, b.propertyName)] = curve; n++; }
+        return n;
+    }
+
+    static string Unlinked(HashSet<SkinnedMeshRenderer> unlinked, int blendCurves, Transform root) => unlinked.Count == 0 ? "" :
+        $"; {blendCurves} blendshape curves of {string.Join(", ", unlinked.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))} (another skin has its name, so it has no BlendShape Link)";
 }
