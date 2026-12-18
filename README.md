@@ -226,13 +226,17 @@ but they still count toward the performance rank.
   (by mesh, then by order in the hierarchy, so two copies of one prefab, like a pair of earrings, stay paired too, as
   long as you don't also swap their order).
 - Copies follow your face and blendshapes through a VRCFury face link, which finds meshes by name and takes the one
-  with the shortest path. When that would be another mesh of that name, or the copy itself (a mesh nested deeper than
-  Echo's shortest copy folder, `Portal/Twin/Copy/`, so 17 or more characters of parent path, as in many outfit
-  folders), the copy gets no link. Echo copies that mesh's blendshape animations to it at build instead (and, if a
-  blendshape optimizer such as VRCFury's removed the copy's blendshapes first, gives the copy its mesh's optimized
-  version), but visemes, eyelids and face tracking don't reach it. The install report names these meshes. Each build
-  checks the links once, before VRCFury runs, so a rename or move since installing can't leave a copy with neither;
-  a link from an older install that would find the wrong mesh is left out of the build (installing again removes it).
+  with the shortest path (meshes tagged EditorOnly or under VRCFury's Delete During Upload don't count). When that
+  would be another mesh of that name, or the copy itself, the copy gets no link. The copy itself wins when the mesh's
+  parent path is longer than Echo's shortest copy folder, as in many outfit folders: 17 characters with full
+  portaling (`Portal/Twin/Copy/`), 19 with a clone, 20 with the orange exit alone; at equal length the order in the
+  hierarchy decides. Echo copies that mesh's blendshape animations to it at build instead (and, if a blendshape
+  optimizer such as VRCFury's removed blendshapes from the copy that its mesh still has, gives the copy its mesh's
+  optimized version, as long as bones and UVs still match), but visemes, eyelids and face tracking don't reach it.
+  The install report names these meshes. Each build checks the links once, before VRCFury runs, so a rename or move
+  since installing is caught, and a link from an older install that would find the wrong mesh is left out of the
+  build (installing again removes it). Renames and moves made later in the build, by VRCFury itself (Armature Link,
+  or making same-named siblings unique), aren't seen: in that rare case a copy can get neither.
 - Installing again without deleting `Generated/<avatar name>` leaves numbered material copies behind. They work, but
   they're clutter.
 - Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
