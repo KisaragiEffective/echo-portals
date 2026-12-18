@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
 using VRC.SDK3.Dynamics.Constraint.Components;
@@ -106,6 +107,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         var zb = EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalPosition.z");
         var map = PortalBuildClips.MapFor(avatar);
         int on = 0, off = 0;
+        bool full = PortalFull.Installed(rig);
         // write defaults off where Portal On plays: only an explicit off clip (VRCFury's off state or defaults layer) can
         // switch the follow back on, so one must be there (checked below)
         bool wdOff = false;
@@ -126,16 +128,96 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             Put(typeof(Transform), "m_LocalPosition.x", 0); Put(typeof(Transform), "m_LocalPosition.y", 0);
             Put(typeof(Transform), "m_LocalRotation.x", 0); Put(typeof(Transform), "m_LocalRotation.y", 0);
             Put(typeof(Transform), "m_LocalRotation.z", 0); Put(typeof(Transform), "m_LocalRotation.w", 1);
+            if (full) AnimationUtility.SetEditorCurve(target, EditorCurveBinding.FloatCurve("", typeof(Animator), LiveParam), AnimationCurve.Constant(0, end, portalOn ? 1 : 0));
             EditorUtility.SetDirty(target);
             if (portalOn) on++; else off++;
         }
         if (on == 0) throw new Exception($"no built clip moves the blue frame to its portal ({path}): is the Portal On toggle still on the avatar?");
         if (wdOff && off == 0) throw new Exception("Portal On plays with write defaults off, but no built clip puts the blue frame back when it's off, so the " +
             "portal-off follow could never switch on again and others would stop seeing you after the first use. Please report this with your build log (VRCFury version).");
+        string gateWarning = null;
+        int gates = full ? GateOnLive(d, out gateWarning) : 0;
+        if (gateWarning != null) Debug.LogWarning("[Portal] " + gateWarning + ": Portal Off while something of yours is in orange may leave you hidden from others until you switch Portal On and step out of orange.");
         PortalBuildClips.Rewire(d, map);
         return $"[Portal] portal-off follow: blue frame rides {head.name} ({(point.position - head.position).magnitude:0.##} m above it)" +
                $"{(added ? " (added: installed before 0.2.4)" : "")}, switched in {on} on / {off} off clip(s){(wdOff ? ", write defaults off" : "")}" +
+               (full ? $"; full portaling's orange mode needs Portal On ({gates} gate transition(s))" : "") +
                (stray > 0 ? $"; {stray} constraint(s) removed from other frames" : "") + (straightened > 0 ? $"; {straightened} other frame(s) put straight on their portal" : "");
+    }
+
+    // Full portaling: the orange sensor's parameter (PortalFull.Param) can stay 1 after Portal Off switches the ring and its
+    // receiver off with something of yours in orange (VRChat doesn't document a reset on disable). The gate would stay in
+    // orange mode: your meshes hidden, the twin shown on the parked orange frame, so others would see none of you. The
+    // clips that switch the follow (above) also set LiveParam (1 = portal on), an animated parameter: not synced, no
+    // memory, and every client gets the same value from the synced Portal On. The gate goes to orange only while it is 1
+    // and comes back as soon as it drops. Done here at build, so the install's Portal On toggle and its checks don't change.
+    public const string LiveParam = "EchoPortals/InBLive";
+    // The gate as built: a state machine (orange on InB > 0.5, back on InB < 0.5), or VRCFury's conversion of it into a
+    // 1D blend tree on InB (normal clip below 0.5, orange clip from 0.5). Returns the gates changed; a gate Echo can't find
+    // or may not edit is a warning (the old behaviour), not a stopped build.
+    static int GateOnLive(VRCAvatarDescriptor d, out string warning)
+    {
+        warning = null;
+        var transitions = new List<(AnimatorController ctrl, AnimatorState from, AnimatorStateTransition t)>();
+        var trees = new List<(AnimatorController ctrl, BlendTree tree)>();
+        foreach (var ctrl in PortalBuildClips.Controllers(d).OfType<AnimatorController>())
+            foreach (var layer in ctrl.layers.Where(l => l.stateMachine))
+                foreach (var st in PortalBuildClips.AllStates(layer.stateMachine))
+                {
+                    foreach (var t in st.transitions)
+                        if (t.destinationState && t.conditions.Any(c => c.parameter == PortalFull.Param && c.mode == AnimatorConditionMode.Greater))
+                            transitions.Add((ctrl, st, t));
+                    foreach (var tree in Trees(st.motion))
+                        if (tree.blendType == BlendTreeType.Simple1D && tree.blendParameter == PortalFull.Param && tree.children.Length == 2) trees.Add((ctrl, tree));
+                }
+        var ctrls = transitions.Select(x => x.ctrl).Concat(trees.Select(x => x.ctrl)).Distinct().ToList();
+        if (ctrls.Count == 0) { warning = $"full portaling's gate (on {PortalFull.Param}) wasn't found in the built controllers"; return 0; }
+        var notBuilt = ctrls.FirstOrDefault(c => !PortalBuildClips.Generated(c));
+        if (notBuilt) { warning = "full portaling's gate is in a controller that isn't a build copy, so Echo Portals won't edit it: " + AssetDatabase.GetAssetPath(notBuilt); return 0; }
+        foreach (var ctrl in ctrls)
+        {
+            if (!ctrl.parameters.Any(p => p.name == LiveParam)) ctrl.AddParameter(LiveParam, AnimatorControllerParameterType.Float);
+            EditorUtility.SetDirty(ctrl);
+        }
+        foreach (var (ctrl, from, t) in transitions)
+        {
+            if (!t.conditions.Any(c => c.parameter == LiveParam)) t.AddCondition(AnimatorConditionMode.Greater, 0.5f, LiveParam);
+            var orange = t.destinationState;
+            if (!orange.transitions.Any(x => x.destinationState == from && x.conditions.Any(c => c.parameter == LiveParam)))
+            {
+                var back = orange.AddTransition(from); back.hasExitTime = false; back.duration = 0;
+                back.AddCondition(AnimatorConditionMode.Less, 0.5f, LiveParam);
+            }
+        }
+        foreach (var (ctrl, tree) in trees)
+        {
+            // the orange child becomes "LiveParam > 0.5 ? orange : normal", the same switch VRCFury built on InB
+            var ch = tree.children;
+            int lo = ch[0].threshold <= ch[1].threshold ? 0 : 1, hi = 1 - lo;
+            if (ch[hi].motion is BlendTree done && done.blendParameter == LiveParam) continue;
+            var live = new BlendTree
+            {
+                name = LiveParam + " > 0.5", hideFlags = HideFlags.HideInHierarchy, blendType = BlendTreeType.Simple1D,
+                blendParameter = LiveParam, useAutomaticThresholds = false
+            };
+            if (EditorUtility.IsPersistent(ctrl)) AssetDatabase.AddObjectToAsset(live, ctrl);
+            live.children = new[]
+            {
+                new ChildMotion { motion = ch[lo].motion, threshold = ch[lo].threshold, timeScale = 1 },
+                new ChildMotion { motion = ch[hi].motion, threshold = ch[hi].threshold, timeScale = 1 }
+            };
+            ch[hi].motion = live;
+            tree.children = ch;
+            EditorUtility.SetDirty(tree);
+        }
+        return transitions.Count + trees.Count;
+    }
+
+    static IEnumerable<BlendTree> Trees(Motion m)
+    {
+        if (!(m is BlendTree t)) yield break;
+        yield return t;
+        foreach (var ch in t.children) foreach (var x in Trees(ch.motion)) yield return x;
     }
 
     static IEnumerable<AnimationClip> Clips(Motion m)

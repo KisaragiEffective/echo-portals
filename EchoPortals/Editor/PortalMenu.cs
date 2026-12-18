@@ -68,7 +68,7 @@ public static class PortalMenu
         var lift = head.InverseTransformVector(root.up * Lift(anim, head));
         c.Sources.Clear();
         c.Sources.Add(new VRCConstraintSource(head, 1f, lift, turn));
-        c.GlobalWeight = 1; c.SolveInLocalSpace = false; c.Locked = true; c.FreezeToWorld = false; c.RebakeOffsetsWhenUnfrozen = false; c.IsActive = true;
+        c.enabled = true; c.GlobalWeight = 1; c.SolveInLocalSpace = false; c.Locked = true; c.FreezeToWorld = false; c.RebakeOffsetsWhenUnfrozen = false; c.IsActive = true;
         c.PositionAtRest = new Vector3(0, 0, -PortalBuilder.D); c.RotationAtRest = Vector3.zero;
         EditorUtility.SetDirty(c);
         return c;
