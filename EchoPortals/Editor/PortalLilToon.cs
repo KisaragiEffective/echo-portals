@@ -49,7 +49,8 @@ internal sealed class PortalLilToon : IPortalShaderBackend
         var source = context.Source;
         if (source && source.shader && !Shaders.ContainsKey(source.shader.name) && !Custom(source) && SpsPatched(source))
             throw new InvalidOperationException("VRCFury's SPS patched this lilToon material before it had the portal cut (Echo can't add the cut to an SPS-patched shader). " +
-                "Install Echo Portals again after setting up the plug, so this mesh and its material swaps wear Echo's lilToon before the build.");
+                "Install Echo Portals again after setting up the plug, so this mesh and its material swaps wear Echo's lilToon before the build " +
+                "(lilToon variants Echo can't cut, such as Fur or Gem, can't be on a plug mesh that goes through the portal).");
         return Recognizes(source);
     }
 
