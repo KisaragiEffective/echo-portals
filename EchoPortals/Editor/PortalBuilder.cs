@@ -114,8 +114,9 @@ public static class PortalBuilder
 
     // VRCFury's BlendShape Link finds its base skin by NAME: the shortest path among ALL skins with that name, Echo's own
     // copies included. That can be another of the avatar's skins (two meshes named "Back"), or the wearer's own copy when
-    // the wearer sits deeper than "Portal/PortalB/Copy/" (the copy would then link to itself). Then the face link is
-    // skipped and the build mirrors the wearer's blendshape animations onto its copies instead (PortalMirror).
+    // the wearer's parent path is at least as long as a copy folder's ("Portal/Twin/Copy/" 17, "Portal/Clone1/Copy/" 19,
+    // "Portal/PortalB/Copy/" 20; the copy would then link to itself). Then the face link is skipped and the build mirrors
+    // the wearer's blendshape animations onto its copies instead (PortalMirror; decided per copy, PortalRootBones.DecideLinks).
     public static bool LinkFindsOtherSkin(SkinnedMeshRenderer wearer, Transform root, Transform rig)
     {
         bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
