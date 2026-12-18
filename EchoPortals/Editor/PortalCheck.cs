@@ -24,7 +24,11 @@ public static class PortalCheck
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA")
             .ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root));
-        string CopyPath(SkinnedMeshRenderer s) => copyRoot.Find(s.name) ? AnimationUtility.CalculateTransformPath(copyRoot.Find(s.name), root) : null;
+        // copies are paired by name (PortalBuilder.CopyPairs: a qualified "Back (Lovely Long Hair)" next to a plain "Back")
+        var exit1 = PortalBuilder.CopyPairs(copyRoot, wearer.Values, root);
+        string CopyPath(SkinnedMeshRenderer s) => exit1.TryGetValue(s, out var c) ? AnimationUtility.CalculateTransformPath(c.transform, root) : null;
+        var wearerOfCopy = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();
+        foreach (var kv in PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearer.Values.ToList(), root)) foreach (var c in kv.Value) wearerOfCopy[c] = kv.Key;
 
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         var clips = d.baseAnimationLayers.Concat(d.specialAnimationLayers).Select(l => l.animatorController).Where(c => c).SelectMany(c => c.animationClips).Distinct().ToArray();
@@ -129,7 +133,7 @@ public static class PortalCheck
                 int dot = prop.IndexOf('.'); if (dot >= 0) prop = prop.Substring(0, dot);   // _Color.r -> _Color
                 if (Live(r, prop)) continue;
                 bool isCopy = r.rootBone.name == "FrameB";
-                var twin = isCopy ? wearer.Values.FirstOrDefault(w => w.name == r.name) : null;
+                var twin = isCopy && wearerOfCopy.TryGetValue(r, out var tw) ? tw : null;
                 if (r.sharedMaterials.Any(m => m && PortalShaders.SuffixBroken(m, prop)) || (isCopy && Live(twin, prop)))
                     dead.Add($"{(isCopy ? "copy " : "")}{r.name}.{prop}");
                 else noop++;

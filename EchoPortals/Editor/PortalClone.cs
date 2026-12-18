@@ -106,11 +106,13 @@ public static class PortalClone
         EditorUtility.SetDirty(anchor);
         clone.SetPositionAndRotation(root.transform.position + side, root.transform.rotation);
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToDictionary(s => s.name);
+            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
+        // the clone's copies keep exit 1's names: paired like every copy ("Back (Lovely Long Hair)" next to "Back")
+        var cloneOf = PortalBuilder.CopyPairs(clone.Find("Copy"), wearer, root.transform).ToDictionary(kv => kv.Value, kv => kv.Key);
         int skins = 0;
         foreach (var s in clone.Find("Copy").GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (!wearer.TryGetValue(s.name, out var w)) continue;
+            if (!cloneOf.TryGetValue(s, out var w)) continue;
             // cut like you, at the clone's own blue ring; slots the portal can't cut (custom eye / lash stencil passes) are
             // blanked like on every other copy, or they'd stay floating when the clone's head goes through its blue ring
             s.sharedMaterials = w.sharedMaterials.Select(m => PortalShaders.Named(m) != null ? m : PortalBuilder.Nothing()).ToArray();

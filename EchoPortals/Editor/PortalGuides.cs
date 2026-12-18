@@ -110,27 +110,45 @@ public static class PortalGuides
         if (vfType == null || linkType == null || skinType == null) return "VRCFury types not found";
         var contentField = vfType.GetField("content", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
         var done = new List<string>();
+        var unlinked = new List<string>();
+        // the link's base is the WEARER's name (VRCFury finds it by name); a copy may have a qualified name of its own
+        var wearers = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
         foreach (var copyRoot in roots)
-        foreach (var copy in copyRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (!copy.sharedMesh || copy.sharedMesh.blendShapeCount == 0) continue;
-            // existing link for this skin?
-            bool has = copyRoot.GetComponents(vfType).Any(c => { var f = contentField.GetValue(c); return f != null && f.GetType() == linkType && (string)linkType.GetField("baseObj").GetValue(f) == copy.name; });
-            if (has) { done.Add(copy.name + " (kept)"); continue; }
-            var link = System.Activator.CreateInstance(linkType);
-            linkType.GetField("baseObj").SetValue(link, copy.name);
-            linkType.GetField("includeAll").SetValue(link, true);
-            linkType.GetField("exactMatch").SetValue(link, true);
-            var skin = System.Activator.CreateInstance(skinType);
-            skinType.GetField("renderer").SetValue(skin, copy);
-            var list = (System.Collections.IList)linkType.GetField("linkSkins").GetValue(link);
-            list.Add(skin);
-            var comp = copyRoot.gameObject.AddComponent(vfType);
-            contentField.SetValue(comp, link);
-            EditorUtility.SetDirty(comp);
-            done.Add(copy.name);
+            var wearerOf = PortalBuilder.CopyPairs(copyRoot, wearers, root.transform).ToDictionary(kv => kv.Value, kv => kv.Key);
+            foreach (var copy in copyRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (!copy.sharedMesh || copy.sharedMesh.blendShapeCount == 0) continue;
+                wearerOf.TryGetValue(copy, out var w);
+                var baseName = w ? w.name : copy.name;
+                // another of the avatar's skins has this name and VRCFury would pick it: no link (PortalMirror copies the
+                // wearer's blendshape animations at build instead)
+                if (w && PortalBuilder.LinkFindsOtherSkin(w, root.transform, rig))
+                {
+                    var wp = AnimationUtility.CalculateTransformPath(w.transform, root.transform);
+                    if (!unlinked.Contains(wp)) unlinked.Add(wp);
+                    continue;
+                }
+                // existing link for this skin? (only one wearer per name gets a link, see above, so the base name is enough)
+                bool has = copyRoot.GetComponents(vfType).Any(c => { var f = contentField.GetValue(c); return f != null && f.GetType() == linkType && (string)linkType.GetField("baseObj").GetValue(f) == baseName; });
+                if (has) { done.Add(copy.name + " (kept)"); continue; }
+                var link = System.Activator.CreateInstance(linkType);
+                linkType.GetField("baseObj").SetValue(link, baseName);
+                linkType.GetField("includeAll").SetValue(link, true);
+                linkType.GetField("exactMatch").SetValue(link, true);
+                var skin = System.Activator.CreateInstance(skinType);
+                skinType.GetField("renderer").SetValue(skin, copy);
+                var list = (System.Collections.IList)linkType.GetField("linkSkins").GetValue(link);
+                list.Add(skin);
+                var comp = copyRoot.gameObject.AddComponent(vfType);
+                contentField.SetValue(comp, link);
+                EditorUtility.SetDirty(comp);
+                done.Add(copy.name);
+            }
         }
         int kept = done.Count(x => x.EndsWith(" (kept)"));
-        return $"blendshape links on {roots.Count} copies: {done.Count - kept} new, {kept} kept";
+        return $"blendshape links on {roots.Count} copies: {done.Count - kept} new, {kept} kept" +
+               (unlinked.Count > 0 ? $"; no link for {string.Join(", ", unlinked)}: another skin has the same name, so its blendshape animations are copied at build instead (face tracking isn't linked on it)" : "");
     }
 }

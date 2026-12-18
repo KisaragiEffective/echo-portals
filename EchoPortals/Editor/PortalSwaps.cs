@@ -30,6 +30,7 @@ public static class PortalSwaps
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig))
             .ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root.transform), s => s);
+        var pairsIn = copyRoots.Distinct().ToDictionary(c => c, c => PortalBuilder.CopyPairs(c, wearer.Values, root.transform));
 
         var vfType = Type.GetType("VF.Model.VRCFury, VRCFury");
         foreach (var comp in root.GetComponentsInChildren(vfType, true))
@@ -65,7 +66,8 @@ public static class PortalSwaps
                         var cf = wear.Select(k => new ObjectReferenceKeyframe { time = k.time, value = CopyOf(k.value as Material) }).ToArray();
                         foreach (var copyRoot in copyRoots)   // every exit's copy (phase 4a) + clone bodies / clone exits (4b)
                         {
-                            var copy = copyRoot.Find(skin.name);
+                            // paired by name: a qualified "Back (Lovely Long Hair)" next to a plain "Back"
+                            var copy = pairsIn[copyRoot].TryGetValue(skin, out var cr) ? cr.transform : null;
                             if (!copy) continue;
                             // a clone body / the full-portaling twin is cut like the wearer: it wears the wearer's portal materials
                             // (copy variants live in a "Copy" folder), so its swaps keep the wearer's materials too

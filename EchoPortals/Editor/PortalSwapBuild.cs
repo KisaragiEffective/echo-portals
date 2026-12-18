@@ -69,8 +69,8 @@ public static class PortalSwapBuild
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig))
             .GroupBy(s => P(s.transform)).Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First());
-        var copiesOf = wearer.Values.ToDictionary(s => s, s => copyRoots.Select(c => c.Find(s.name)).Where(t => t)
-            .Select(t => t.GetComponent<SkinnedMeshRenderer>()).Where(r => r)
+        // copies paired by name (PortalBuilder.CopyPairs: a qualified "Back (Lovely Long Hair)" next to a plain "Back")
+        var copiesOf = PortalBuilder.CopiesByWearer(copyRoots, wearer.Values.ToList(), root).ToDictionary(kv => kv.Key, kv => kv.Value
             .Select(r => (r, wearerLike: wearerLikeRoots.Any(w => r.transform.IsChildOf(w)))).ToList());
 
         // the installed pairs (wearer material -> copy material per copy slot), only where they still belong together, so

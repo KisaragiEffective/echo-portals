@@ -29,6 +29,70 @@ public static class PortalBuilder
     public static Transform Frame(Transform portal) =>
         portal.Find("FrameA") ?? portal.Find("FrameB") ?? portal.Find("Size/FrameA") ?? portal.Find("Size/FrameB");
 
+    // Copy renderers are named after their wearer skin; the mirror, check, swaps, clone, full portaling and face links find
+    // them by that name. When another skin already holds the name (two outfits with a mesh called "Back"), the copy gets a
+    // qualified name, the skin's name plus its parent path: "Back (Lovely Long Hair)". The first holder keeps the plain name,
+    // as before (until 0.2.3 the second skin was left out). No '/' (Transform.Find and clip paths would split it).
+    public static string QualifiedName(Transform skin, Transform root)
+    {
+        var parents = new List<string>();
+        for (var x = skin.parent; x && x != root; x = x.parent) parents.Insert(0, x.name);
+        return $"{skin.name} ({(parents.Count == 0 ? "root" : string.Join(" - ", parents))})".Replace('/', '_');
+    }
+
+    // the copy name for a new portal body; taken = copy names already in use (null = none free: same path as another skin)
+    static string NewCopyName(SkinnedMeshRenderer s, Transform root, HashSet<string> taken)
+    {
+        if (taken.Add(s.name)) return s.name;
+        var q = QualifiedName(s.transform, root);
+        return taken.Add(q) ? q : null;
+    }
+
+    // wearer portal body -> its copy renderer in one copy container (an exit's, clone's, twin's or reverse copy's "Copy").
+    // The qualified name first, then the plain name; a copy belongs to one wearer only, and a plain name two unmatched
+    // wearers share is left unmatched (the check reports it) instead of guessing.
+    public static Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer> CopyPairs(Transform copyRoot, IEnumerable<SkinnedMeshRenderer> wearers, Transform root)
+    {
+        var pairs = new Dictionary<SkinnedMeshRenderer, SkinnedMeshRenderer>();
+        if (!copyRoot) return pairs;
+        var claimed = new HashSet<SkinnedMeshRenderer>();
+        SkinnedMeshRenderer At(string n) { var t = copyRoot.Find(n); return t ? t.GetComponent<SkinnedMeshRenderer>() : null; }
+        var list = wearers.Where(w => w).Distinct().ToList();
+        foreach (var w in list)
+        {
+            var c = At(QualifiedName(w.transform, root));
+            if (c && claimed.Add(c)) pairs[w] = c;
+        }
+        foreach (var g in list.Where(w => !pairs.ContainsKey(w)).GroupBy(w => w.name))
+        {
+            if (g.Count() != 1) continue;
+            var c = At(g.Key);
+            if (c && claimed.Add(c)) pairs[g.First()] = c;
+        }
+        return pairs;
+    }
+
+    // every copy of each wearer body across several copy containers (exits, clone bodies / exits, twin, reverse copy)
+    public static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> CopiesByWearer(IEnumerable<Transform> copyRoots, IList<SkinnedMeshRenderer> wearers, Transform root)
+    {
+        var all = wearers.Where(w => w).Distinct().ToDictionary(w => w, w => new List<SkinnedMeshRenderer>());
+        foreach (var cr in copyRoots)
+            foreach (var kv in CopyPairs(cr, all.Keys, root)) all[kv.Key].Add(kv.Value);
+        return all;
+    }
+
+    // VRCFury's BlendShape Link finds its base skin by NAME (the shortest path among skins with that name). For a wearer
+    // whose name another of the avatar's own skins (outside the rig) also has, that can be the other skin: then the face link
+    // is skipped and the build mirrors the wearer's blendshape animations onto its copies instead (PortalMirror).
+    public static bool LinkFindsOtherSkin(SkinnedMeshRenderer wearer, Transform root, Transform rig)
+    {
+        bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
+        var first = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => s.name == wearer.name && (!rig || !s.transform.IsChildOf(rig)) && (s == wearer || !EditorOnly(s.transform)))
+            .OrderBy(s => AnimationUtility.CalculateTransformPath(s.transform, root).Length).FirstOrDefault();
+        return first && first != wearer;
+    }
+
     public static string Build(GameObject root, string matFolder)
     {
         var report = new StringBuilder();
@@ -49,19 +113,21 @@ public static class PortalBuilder
         // hidden skins too (wardrobe that's off by default can be switched on by a menu); EditorOnly never ships
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         var skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh && !EditorOnly(s.transform)).ToList();
-        var portalSkins = new List<(SkinnedMeshRenderer skin, Material[] mats)>();
+        var portalSkins = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         var names = new HashSet<string>();
         foreach (var s in skins)
         {
-            // copies are found by name (mirror, check, swaps): a second skin with the same name stays a normal, uncut skin
+            // copies are found by name (mirror, check, swaps): a second skin with the same name gets a qualified copy name
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
-            if (!names.Add(s.name)) { report.AppendLine($"skip {AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin is already called '{s.name}'"); continue; }
             ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(PortalMat).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
+            var copyName = NewCopyName(s, root.transform, names);
+            if (copyName == null) { report.AppendLine($"skip {AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin at the same place is already called '{s.name}' (rename one of them)"); continue; }
+            if (copyName != s.name) report.AppendLine($"{AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin is already called '{s.name}', so its copy is '{copyName}'");
             var odd = s.sharedMaterials.Where(m => m && !copies[m]).ToArray();
             if (odd.Length > 0) report.AppendLine($"{s.name}: {odd.Length} slot(s) stay uncut on the wearer and hidden on the copy: " + string.Join(", ", odd.Select(m => m.name)));
-            portalSkins.Add((s, mats));
+            portalSkins.Add((s, mats, copyName));
         }
         // nothing to cut: stop before the rig, so the avatar is left as it was
         if (portalSkins.Count == 0)
@@ -85,7 +151,7 @@ public static class PortalBuilder
 
         // copied bones: only what the copied skins use, plus their parents up to the hips
         var needed = new HashSet<Transform>();
-        foreach (var (s, _) in portalSkins)
+        foreach (var (s, _, _) in portalSkins)
             foreach (var b in s.bones.Where(b => b))
                 for (var t = b; t && t != hips.parent; t = t.parent) { if (!t.IsChildOf(hips)) break; needed.Add(t); }
         needed.Add(hips);
@@ -107,9 +173,9 @@ public static class PortalBuilder
         // renderers
         var copyRoot = Child(portalB, "Copy");
         int extraBones = 0;
-        foreach (var (s, mats) in portalSkins)
+        foreach (var (s, mats, copyName) in portalSkins)
         {
-            var cgo = Child(copyRoot, s.name).gameObject;
+            var cgo = Child(copyRoot, copyName).gameObject;
             // resting state = the wearer's: own GameObject switch -> copy GameObject; renderer AND parents -> copy renderer
             // (the mirror maps own toggles / parent toggles onto those same two properties)
             cgo.SetActive(s.gameObject.activeSelf);
@@ -227,17 +293,21 @@ public static class PortalBuilder
         var copies = new Dictionary<Material, Material>(); var ownDissolve = new List<string>();
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         var taken = new HashSet<string>(copyRoot.Cast<Transform>().Select(t => t.name));
-        var add = new List<(SkinnedMeshRenderer skin, Material[] mats)>();
+        var add = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         foreach (var s in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (!s.sharedMesh || s.transform.IsChildOf(rig) || EditorOnly(s.transform) || s.rootBone == frameA) continue;
-            if (names != null && !names.Contains(s.name)) continue;
+            var path = AnimationUtility.CalculateTransformPath(s.transform, root.transform);
+            if (names != null && !names.Contains(s.name) && !names.Contains(path)) continue;
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
-            if (!taken.Add(s.name)) { report.AppendLine($"skip {s.name}: a copy with that name already exists"); continue; }
+            // an existing copy keeps its name; a second skin with a taken name gets a qualified copy name
+            var copyName = NewCopyName(s, root.transform, taken);
+            if (copyName == null) { report.AppendLine($"skip {path}: a copy for that name and place already exists"); continue; }
             ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(m => PortalMatCopy(m, matFolder, copies, ownDissolve)).ToArray();
-            if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
-            add.Add((s, mats));
+            if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); taken.Remove(copyName); continue; }
+            if (copyName != s.name) report.AppendLine($"{path}: another skin is already called '{s.name}', so its copy is '{copyName}'");
+            add.Add((s, mats, copyName));
         }
         // bones: reuse copies that exist (same path under the copied hips), add the rest with their constraints
         int newBones = 0; var unanchored = new HashSet<string>();
@@ -246,10 +316,10 @@ public static class PortalBuilder
             var flip = exit.Find("Flip"); var frameB = Frame(exit); var exitCopies = exit.Find("Copy");
             var hipsCopy = flip.Find(hips.name);
             var bmap = new Dictionary<Transform, Transform>();
-            foreach (var (s, mats) in add)
+            foreach (var (s, mats, copyName) in add)
             {
                 var bones = s.bones.Select(b => { if (!b) return flip; var x = CopyBone(b, root.transform, hips, hipsCopy, bmap, ref newBones); if (!x) unanchored.Add(s.name); return x ? x : flip; }).ToArray();
-                var cgo = Child(exitCopies, s.name).gameObject;
+                var cgo = Child(exitCopies, copyName).gameObject;
                 cgo.SetActive(s.gameObject.activeSelf);
                 var c = cgo.AddComponent<SkinnedMeshRenderer>();
                 EditorUtility.CopySerialized(s, c);
@@ -260,7 +330,7 @@ public static class PortalBuilder
                 Setup(c, mats.Select(m => m ? CopyVariant(m) : Nothing()).ToArray(), frameB, hipsCopy);
             }
         }
-        foreach (var (s, mats) in add)
+        foreach (var (s, mats, _) in add)
         {
             Setup(s, mats.Select((m, i) => m ? m : s.sharedMaterials[i]).ToArray(), frameA, hips);
             EditorUtility.SetDirty(s);

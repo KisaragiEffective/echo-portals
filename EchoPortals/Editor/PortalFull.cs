@@ -75,9 +75,11 @@ public static class PortalFull
         // Twin: your own meshes again, on your real bones, cut at orange
         var twin = new GameObject("Twin").transform; twin.SetParent(rig, false);
         var twinCopy = new GameObject("Copy").transform; twinCopy.SetParent(twin, false);
+        // the twin's meshes take exit 1's copy names, so they pair with their wearer like every copy does
+        var exit1 = PortalBuilder.CopyPairs(pB.Find("Copy"), wearer, root.transform);
         foreach (var w in wearer)
         {
-            var go = new GameObject(w.name); go.transform.SetParent(twinCopy, false);
+            var go = new GameObject(exit1.TryGetValue(w, out var c1) ? c1.name : w.name); go.transform.SetParent(twinCopy, false);
             go.SetActive(w.gameObject.activeSelf);
             var s = go.AddComponent<SkinnedMeshRenderer>();
             EditorUtility.CopySerialized(w, s);

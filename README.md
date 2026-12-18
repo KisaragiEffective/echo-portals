@@ -216,7 +216,9 @@ but they still count toward the performance rank.
 - The window is one flat picture per ring (no 3D depth in VR) and can show things that sit just behind the far ring.
 - SPS pieces aren't cut in half at the ring: the whole socket or plug moves over once its tip is through. SPS only
   goes through the first orange ring (the contact limit doesn't allow more).
-- A mesh whose name is used twice on the avatar is left out and named in the report.
+- Two meshes with the same name under different parents both go through; the second one's copy gets its parent's name
+  added (for example `Back (Lovely Long Hair)`). Two meshes with the same name under the same parent can't be told apart:
+  the second is left out and named in the report.
 - Installing again without deleting `Generated/<avatar name>` leaves numbered material copies behind. They work, but
   they're clutter.
 - Something far behind the blue ring along its axis counts as "through" even if it never went through the ring: the
