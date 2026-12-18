@@ -8,41 +8,21 @@ using UnityEngine;
 using VRC.SDK3.Avatars.Components;
 using VRC.SDKBase.Editor.BuildPipeline;
 
-// Echo Portals: the ring-limited cut needs one extra line in Poiyomi's point-to-point dissolve code. Poiyomi Pro's licence
-// forbids shipping its files (even modified), so nothing of Poiyomi is shipped: at build time, after Thry has locked the
-// avatar's materials, this reads the user's OWN locked shader, inserts the ring line and saves it next to it as
+// Echo Portals: Poiyomi gets Echo's own ring cut (the lilToon one) at the start of every fragment program. Poiyomi Pro's
+// licence forbids shipping its files (even modified), so nothing of Poiyomi is shipped: at build time, after Thry has
+// locked the avatar's materials, this reads the user's OWN locked shader, inserts the cut and saves it next to it as
 // "Hidden/Locked/PortalPatched/<hash>". Build-only material copies use it; the user's materials and Poiyomi install stay
-// as they are. Same idea as VRCFury's SPS patcher.
+// as they are. Same idea as VRCFury's SPS patcher (an SPS-patched locked shader is patched the same way).
 public static class PortalShaderPatch
 {
-    public const string Marker = "// EchoPortals ring";
-    const int Version = 5;   // bump when the inserted code changes (2: dither guard, 3: animatable ring size, 4: hide switch, 5: discard cut pixels)
     // Size slider: the baked radius is multiplied by lerp(PortalSize.Min, PortalSize.Max, _PortalRingSize); the property is
     // added to the patched shader (default 0 = smallest; the menu slider's default puts it at 1x)
     public const string SizeProp = "_PortalRingSize";
     // full portaling: 1 = this body is hidden completely (the set cut at the other ring shows instead)
     public const string HideProp = "_PortalHide";
 
-    // Poiyomi Pro / Toon 10 and 11: gradient along start->end; our line ramps it to "not cut" outside the ring radius
-    static readonly Regex Gradient = new Regex(@"(?m)^([ \t]*)float gradient = projection / \(lineLength \+ EPSILON\);[ \t]*\r?$");
-    // Poiyomi Toon 9.3: the local-space branch ends with edgeAlpha *= 1 - dissolveAlpha;
-    static readonly Regex Toon93 = new Regex(@"(?m)^([ \t]*)distanceTo = dot\(pos - currentPos, direction\)[^\n]*\n[^\n]*\n[^\n]*\n[ \t]*edgeAlpha \*= 1 - dissolveAlpha;[ \t]*\r?$");
-
-    // alpha dithering lifts a fully dissolved alpha of 0 up to ~0.019, over the 0.01 clip: a faint dithered ghost of the cut part
-    // (seen on a fishnet bodysuit). Guard: dithering leaves (near-)zero alpha alone.
-    static readonly Regex Dither = new Regex(@"(?m)^([ \t]*)(poiFragData\.alpha = saturate\(poiFragData\.alpha - \(dither \* \(1 - poiFragData\.alpha\) \* [^;\n]+\)\);)");
-    public const string DitherMarker = "// EchoPortals dither";
-
-    // Poiyomi Pro / Toon 10 and 11: a cut pixel only gets alpha 0. Cutout and fade materials then drop it in every pass, but
-    // shaders whose light (ForwardAdd) pass blends One One with no alpha clip - the Grab Pass shader on eyes/mouth - still
-    // add each pixel light's colour over it: the cut-away eyes floated, lit, in worlds with pixel lights. Fix: discard a
-    // pixel the dissolve fully hides, in every pass.
-    static readonly Regex DissolveApply = new Regex(@"(?m)^([ \t]*)(poiFragData\.alpha = lerp\(poiFragData\.alpha, dissolveToTexture\.a, dissolveAlpha \* DISSOLVE_BLEND_MAX\);|poiFragData\.alpha \*= targetAlpha;)[ \t]*\r?$");
-    public const string DiscardMarker = "// EchoPortals discard";
-
     public static bool IsPortalMaterial(Material m) => PortalShaders.Cut(m) != null;
 
-    static string F(float v) => v.ToString("0.######", CultureInfo.InvariantCulture);
 
     // ---- v6: Echo's own cut, independent of Poiyomi's Dissolve ----
     // Every fragment program of the user's locked shader gets the lilToon cut's properties and clip function, and the
@@ -138,61 +118,13 @@ public static class PortalShaderPatch
     // Poiyomi's old Dissolve edge colour (Echo set it on every cut material up to 0.2.4)
     const string EdgeGlow = "float3(0.3, 0.85, 1.0)";
 
-    // patched source text, or throws if this Poiyomi version isn't recognised
-    public static string PatchSource(string src, Material m, out int sites)
-    {
-        float r0 = -Float(m, "_SphericalDissolveRadius", -PortalBuilder.RingRadius);
-        string R = $"({F(r0)} * lerp({F(PortalSize.Min)}, {F(PortalSize.Max)}, {SizeProp}))";
-        bool inv = PortalShaders.Poiyomi.Inverted(m);
-        float a = Float(m, "_DissolveAlpha", 0.5f);
-        int n = 0;
-        string outText;
-        if (Gradient.IsMatch(src))
-        {
-            outText = Gradient.Replace(src, mm =>
-            {
-                n++;
-                var ind = mm.Groups[1].Value;
-                var ringG = $"float ringG = {F(a)} + ({R} - length(cross(pos - start, direction))) / (lineLength + EPSILON);";
-                var apply = (inv ? "gradient = min(gradient, ringG);" : $"gradient = max(gradient, {F(2 * a)} - ringG);") + $" gradient = lerp(gradient, -1, step(0.5, {HideProp}));";
-                return mm.Value.TrimEnd('\r') + "\n" + ind + "{ " + ringG + " " + apply + " } " + Marker;
-            });
-        }
-        else if (Toon93.IsMatch(src))
-        {
-            var s = m.HasProperty("_DissolveStartPoint") ? m.GetVector("_DissolveStartPoint") : new Vector4(0, 0, PortalBuilder.D + 1, 0);
-            float e = m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0.025f;
-            outText = Toon93.Replace(src, mm =>
-            {
-                n++;
-                var ind = mm.Groups[1].Value;
-                var d2 = inv ? "min(distanceTo, ringD)" : "max(distanceTo, -ringD)";
-                return mm.Value.TrimEnd('\r') + "\n" + ind + $"{{ float ringD = {R} - length(cross(pos - float3({F(s.x)}, {F(s.y)}, {F(s.z)}), direction)); float d2 = {d2}; d2 = lerp(d2, -1, step(0.5, {HideProp})); " +
-                       $"edgeAlpha = smoothstep({F(e)} + .00001, 0, d2); dissolveAlpha = step(d2, 0); edgeAlpha *= 1 - dissolveAlpha; }} " + Marker;
-            });
-        }
-        else throw new Exception("Echo Portals doesn't recognise this Poiyomi version's dissolve code");
-        // the size property: declared in Properties and as a uniform in every program block
-        int props = 0;
-        outText = Regex.Replace(outText, @"(?m)^([ \t]*Properties[ \t]*(\r?\n[ \t]*)?\{[ \t]*\r?)$", mm => props++ == 0 ? mm.Value.TrimEnd('\r') + "\n\t\t[HideInInspector] " + SizeProp + " (\"Echo Portals ring size\", Float) = 0\n\t\t[HideInInspector] " + HideProp + " (\"Echo Portals hide\", Float) = 0" : mm.Value);
-        if (props == 0) throw new Exception("Echo Portals: no Properties block found");
-        outText = Regex.Replace(outText, @"(?m)^([ \t]*)(CGPROGRAM|HLSLPROGRAM)[ \t]*\r?$", mm => mm.Value.TrimEnd('\r') + "\n" + mm.Groups[1].Value + "float " + SizeProp + "; float " + HideProp + ";");
-        int dithers = 0;
-        outText = Dither.Replace(outText, mm => { dithers++; return mm.Groups[1].Value + "if (poiFragData.alpha > 0.001) " + mm.Groups[2].Value + " " + DitherMarker; });
-        int discards = 0;
-        outText = DissolveApply.Replace(outText, mm => { discards++; return mm.Value.TrimEnd('\r') + " if (dissolveAlpha > 0.999 && poiFragData.alpha < 0.001) discard; " + DiscardMarker; });
-        if (Gradient.IsMatch(src) && discards == 0) Debug.LogWarning($"[Portal] {m.name}: no dissolve-alpha line found to guard - under pixel lights a cut part may still glow on shaders without alpha clipping");
-        int ditherCalls = Regex.Matches(src, @"dither = calcDither\(").Count;
-        if (ditherCalls != dithers) Debug.LogWarning($"[Portal] {m.name}: {ditherCalls} dithering blocks but {dithers} guarded - a fully cut part may show a faint dithered ghost");
-        sites = n;
-        return outText;
-    }
+    // 0.2.4 and older took the material: the cut no longer reads anything from it
+    [Obsolete("0.2.5: the cut doesn't depend on the material; use PatchSource(src, out sites)")]
+    public static string PatchSource(string src, Material m, out int sites) => PatchSource(src, out sites);
 
     static readonly Dictionary<string, Shader> patchedShaders = new Dictionary<string, Shader>();
 
-    static float Float(Material m, string property, float fallback) => m.HasProperty(property) ? m.GetFloat(property) : fallback;
-
-    // the patched shader for a locked portal material (cached per source + values)
+    // the patched shader for a locked portal material (one per locked source)
     public static Shader PatchedShader(Material m)
     {
         var shader = m.shader;
@@ -202,7 +134,10 @@ public static class PortalShaderPatch
         var srcPath = AssetDatabase.GetAssetPath(shader);
         if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
         var src = System.IO.File.ReadAllText(srcPath);
-        if (PortalPoiyomi.LegacyCut(m)) return PatchedShaderV5(m, shader, srcPath, src);
+        // the material swap step (90) upgrades every 0.2.4 cut copy it finds; one that arrives here came from a later tool
+        if (PortalPoiyomi.LegacyCut(m))
+            throw new Exception($"material '{m.name}' is still cut by Poiyomi's Dissolve (made by Echo Portals 0.2.4 or older) and wasn't upgraded. " +
+                                "Select the avatar and use Tools > Echo Portals > Upgrade materials, or remove Echo Portals and install it again.");
         if (src.Contains(CutMarker)) return shader;
         var key6 = Hash($"{CutVersion}|{srcPath}|{Hash(src)}");
         if (patchedShaders.TryGetValue(key6, out var cached6) && cached6) return cached6;
@@ -235,32 +170,6 @@ public static class PortalShaderPatch
     static string FirstError(Shader s) =>
         ShaderUtil.GetShaderMessages(s).Where(x => x.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
             .Select(x => $"{x.message} (line {x.line})").FirstOrDefault() ?? "(no message)";
-
-    // 0.2.4's patch (ring line in Poiyomi's point-to-point Dissolve) for materials still cut by Dissolve
-    static Shader PatchedShaderV5(Material m, Shader shader, string srcPath, string src)
-    {
-        if (src.Contains("PortalLab ring") || src.Contains(Marker)) return shader;   // already carries a ring patch (an older hand patch)
-        float r = -Float(m, "_SphericalDissolveRadius", -PortalBuilder.RingRadius);
-        // the same inputs PatchSource reads, with its fallbacks: a Thry-renamed animated property (e.g. _DissolveAlpha_Body)
-        // leaves the plain name off the locked shader, and Get* on a missing name logs an error
-        var key = Hash($"{Version}|{srcPath}|{src.Length}|{src.GetHashCode()}|{r}|{Float(m, "_SphericalDissolveInvert", 0)}|{Float(m, "_DissolveAlpha", 0.5f)}|{(m.HasProperty("_DissolveStartPoint") ? m.GetVector("_DissolveStartPoint").ToString("F4") : "")}|{(m.HasProperty("_DissolveP2PEdgeLength") ? m.GetFloat("_DissolveP2PEdgeLength") : 0)}");
-        if (patchedShaders.TryGetValue(key, out var cached) && cached) return cached;
-        var name = "Hidden/Locked/PortalPatched/" + key;
-        var outPath = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key + ".shader";
-        var existing = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
-        if (!existing || ShaderUtil.ShaderHasError(existing))
-        {
-            var text = PatchSource(src, m, out int sites);
-            text = Regex.Replace(text, @"^(\s*Shader\s+)""[^""]*""", $"$1\"{name}\"", RegexOptions.None, TimeSpan.FromSeconds(5));
-            System.IO.File.WriteAllText(outPath, text);
-            AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceSynchronousImport);
-            existing = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
-            if (!existing) throw new Exception($"patched shader didn't import: {outPath}");
-            if (ShaderUtil.ShaderHasError(existing)) throw new Exception($"patched shader has errors: {outPath} ({sites} sites)");
-            Debug.Log($"[Portal] patched {shader.name} -> {name} ({sites} sites)");
-        }
-        return patchedShaders[key] = existing;
-    }
 
     static string Hash(string s)
     {

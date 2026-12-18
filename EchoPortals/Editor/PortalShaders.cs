@@ -137,36 +137,12 @@ internal static class PortalShaders
     public static bool SharedControl(string property) =>
         property == "material." + PortalShaderPatch.SizeProp || property == "material." + PortalShaderPatch.HideProp;
 
-    // A material from either family can arrive via a swap in a different clip.
-    // Mirror and Check must agree about which curves belong to the cut.
-    public static Func<Renderer, EditorCurveBinding, bool> PrivateCurves(AnimationClip[] clips)
-    {
-        var swaps = new Lazy<ILookup<string, Material>>(() =>
-            (from clip in clips
-             from b in AnimationUtility.GetObjectReferenceCurveBindings(clip)
-             where b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)
-             from key in AnimationUtility.GetObjectReferenceCurve(clip, b)
-             let m = key.value as Material
-             where m != null
-             select (b.path, m)).ToLookup(x => x.path, x => x.m));
-
-        return (renderer, binding) =>
-        {
-            string property = binding.propertyName;
-            if (SharedControl(property)) return false; // Size and Hide are mirrored by Echo itself
-            if (!LilToon.OwnsCurve(property) && !Poiyomi.OwnsCurve(property)) return false;
-
-            var materials = renderer.sharedMaterials.Concat(swaps.Value[binding.path]);
-            if (LilToon.OwnsCurve(property)) return materials.Any(LilToon.Recognizes);
-
-            // Poiyomi reserves every name containing Dissolve. Prefer a real lilToon
-            // property, including layer vectors such as material._Main2ndDissolveParams.z.
-            string name = property.Substring("material.".Length).Split('.')[0];
-            if (materials.Any(m => LilToon.Recognizes(m) && m.HasProperty(name))) return false;
-            // Preserve the old Poiyomi exclusion on a blank or unknown body.
-            return !materials.Any(LilToon.Recognizes) || materials.Any(m => For(m) == Poiyomi);
-        };
-    }
+    // Mirror and Check must agree about which curves belong to the cut. Since 0.2.5 both families own the same property
+    // (_PortalCopy, private to each material); everything else, Poiyomi's Dissolve included, is the user's and mirrored.
+    // clips: kept for callers (a swap could bring either family; both now own the same names).
+    public static Func<Renderer, EditorCurveBinding, bool> PrivateCurves(AnimationClip[] clips) =>
+        (renderer, binding) => !SharedControl(binding.propertyName)   // Size and Hide are mirrored by Echo itself
+                               && (LilToon.OwnsCurve(binding.propertyName) || Poiyomi.OwnsCurve(binding.propertyName));
 
     public static bool SuffixBroken(Material m, string property) => (For(m) ?? Poiyomi).SuffixBroken(m, property);
     public static string Names => string.Join(" or ", Backends.Select(b => b.Name))
