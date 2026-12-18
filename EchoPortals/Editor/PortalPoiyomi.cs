@@ -561,6 +561,25 @@ public static class PortalLegacy
     public static int Count(GameObject avatar) =>
         avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials).Where(IsLegacy).Distinct().Count();
 
+    // legacy copies among the install files of this avatar (found by the avatar name in each install record), for the
+    // play-mode check: by then the build has swapped them for upgraded copies on the avatar itself
+    public static int InstallFilesLeft(GameObject avatar)
+    {
+        var name = avatar.name.Replace("(Clone)", "").Trim();
+        int n = 0;
+        if (!AssetDatabase.IsValidFolder(PortalPaths.Generated)) return 0;
+        foreach (var work in AssetDatabase.GetSubFolders(PortalPaths.Generated))
+        {
+            var path = work + "/install-record.json";
+            Record rec = null;
+            try { if (System.IO.File.Exists(path)) rec = JsonUtility.FromJson<Record>(System.IO.File.ReadAllText(path)); } catch { }
+            if (rec == null || rec.avatar != name || !AssetDatabase.IsValidFolder(work + "/Mats")) continue;
+            n += AssetDatabase.FindAssets("t:Material", new[] { work + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath)
+                .Count(p => IsLegacy(AssetDatabase.LoadAssetAtPath<Material>(p)));
+        }
+        return n;
+    }
+
     [MenuItem("Tools/Echo Portals/Upgrade materials (installs from 0.2.4 or older)")]
     static void UpgradeMenu()
     {

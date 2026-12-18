@@ -54,9 +54,8 @@ This is still an early prototype. Back up your project before you install.
   should go through the portal. You can mix them, even on the same mesh. Tested with free Poiyomi Toon 10.0.29,
   Toon 9.3, Pro 10 and 11, and the [supported lilToon shaders](#about-liltoon).
 - A humanoid rig with Chest, Head and the index, middle and little finger bones mapped on both hands.
-- Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal: the portal cut
-  *is* Poiyomi's Dissolve, and a material has only one. The install report names those materials, and the check
-  lists the avatar's own Poiyomi Dissolve animations on portal parts.
+- Poiyomi's own *Dissolve* effect keeps working with the portal (since 0.2.5 the cut is Echo's own code, not
+  Poiyomi's Dissolve). A dissolve animation also plays on the part coming out of the other ring.
 - **Modular Avatar** outfits: its *Mesh Settings* (bounds set on an outfit) move the outfit's meshes off the portal's
   frame during the build; Echo Portals puts them back right after Modular Avatar runs and says so in the build log.
   Tested in Unity play mode and the upload build on one avatar with Modular Avatar 1.18.7, not yet in VRChat.
@@ -98,8 +97,8 @@ remove Echo Portals from the avatar and install it again. An install from 0.1 wi
 1. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
 2. Choose **Tools > Echo Portals > Install on selected avatar**.
 3. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
-   off by default, also covered), any part that can't be cut, and the menu that was added. A WARNING line (also
-   shown when the install finishes) names Poiyomi materials whose Dissolve effect the portal replaces. If no part can
+   off by default, also covered), any part that can't be cut, and the menu that was added. A WARNING line is also
+   shown when the install finishes. If no part can
    be cut (for example if every material uses lilToon Lite), the installer stops, adds nothing to the avatar and
    lists the shaders it found.
 
@@ -113,7 +112,8 @@ it saves `install-record.json` there, so it can be removed again.
 3. Every check line should say OK, and "POIYOMI OR LILTOON WITHOUT CUT" should be 0. The check looks for:
    - menu toggles that don't reach the side that comes out;
    - materials a menu can show on a portal part without the cut;
-   - menu animations the portal would break ("CLASH" lines: the avatar's own Poiyomi Dissolve animations);
+   - your own Poiyomi Dissolve animations on portal parts (an INFO line: they play on the copy too);
+   - install files from 0.2.4 or older that still need the upgrade (a LEGACY line, see [Updating](#updating-from-024-or-older));
    - clothing a menu can show that isn't set up for the portal;
    - toggles that would fight over the copy.
 
@@ -129,7 +129,9 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
   by hand in the scene (a ring switched on, *Freeze To World* unticked on SpotA or SpotB): VRCFury takes each toggle's
   "off" from the scene, so that part would stay on. Put it back, or remove Echo Portals and install it again, and try
   things out with the menu in play mode;
-- your Poiyomi version's dissolve code isn't recognised;
+- your Poiyomi version's shader code isn't recognised (the build log names the program it couldn't cut);
+- a portal material from 0.2.4 or older reached the shader step without the upgrade (another tool added it late):
+  use **Tools > Echo Portals > Upgrade materials**;
 - a supported material fails to convert on a portal part or in a menu animation. Check the named slot and
   use a supported Poiyomi or lilToon material there.
 - one of your own animations couldn't be pointed at the build copy;
@@ -170,9 +172,23 @@ Add extra orange exits, the clone or full portaling again afterwards if you had 
 
 ## About Poiyomi
 
-This repo contains no Poiyomi files. The portal needs one extra line in Poiyomi's dissolve code. When you upload,
-a build step adds that line to the locked copies of your shaders that Poiyomi's own optimizer makes for that upload.
-Your Poiyomi install itself never changes. Echo Portals is not affiliated with Poiyomi.
+This repo contains no Poiyomi files. When you upload (or enter play mode), a build step adds Echo's ring cut to the
+locked copies of your shaders that Poiyomi's own optimizer makes: the same cut as on lilToon, at the start of every
+pass (lit, pixel lights, outline and shadows), with a thin cyan glow at the ring. Your Poiyomi install itself never
+changes, and Echo no longer changes your Poiyomi materials' Dissolve, render mode or render queue. Tested with locked
+Poiyomi Toon 9.x and 10, and Pro 10 and 11. Echo Portals is not affiliated with Poiyomi.
+
+In edit mode the Poiyomi parts aren't cut (nothing is locked yet); enter play mode to see the cut.
+
+### Updating from 0.2.4 or older
+
+Installs from 0.2.4 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's copies of your materials had their
+Dissolve, render mode (opaque became cutout) and render queue changed. You don't have to install again: every build
+(play mode or upload) gives those copies their own values back from your original materials, on build-only copies.
+**Tools > Echo Portals > Upgrade materials** does the same in place on Echo's install files (select the avatar, edit
+mode), so the check's LEGACY line goes away. A copy whose original can't be found keeps its other settings with
+Dissolve switched off, and the build log names it: remove Echo Portals and install it again for those (then add extra
+orange exits, the clone or full portaling again).
 
 ## About lilToon
 

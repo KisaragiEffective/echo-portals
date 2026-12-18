@@ -38,6 +38,13 @@ public static class PortalCheck
         void Miss(string k) => missing[k] = missing.TryGetValue(k, out var n) ? n + 1 : 1;
         int checkedCurves = 0;
         var dissolveAnims = new HashSet<string>();
+        var swapsOn = (from clip in clips
+                       from sb2 in AnimationUtility.GetObjectReferenceCurveBindings(clip)
+                       where sb2.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)
+                       from k in AnimationUtility.GetObjectReferenceCurve(clip, sb2)
+                       let m = k.value as Material
+                       where m != null
+                       select (sb2.path, m)).ToLookup(x => x.path, x => x.m);
         foreach (var clip in clips)
         {
             var floats = AnimationUtility.GetCurveBindings(clip);
@@ -64,10 +71,15 @@ public static class PortalCheck
                 bool interesting = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled" || b.propertyName.StartsWith("material.", StringComparison.Ordinal)
                                    || b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
                 if (!interesting) continue;   // blendshapes are linked by VRCFury BlendShape Link
-                if (privateCurve(s, b))
+                if (privateCurve(s, b)) continue;
+                // the avatar's own Poiyomi Dissolve: since 0.2.5 it isn't the cut any more, so it is mirrored like any other
+                if (b.propertyName.StartsWith("material.", StringComparison.Ordinal) && b.propertyName.IndexOf("Dissolve", StringComparison.Ordinal) >= 0)
                 {
-                    if (PortalShaders.Poiyomi.OwnsCurve(b.propertyName)) dissolveAnims.Add($"{s.name} {b.propertyName}");
-                    continue;
+                    // on a Poiyomi material (worn or swapped in), unless it is a lilToon property of the same body
+                    var on = s.sharedMaterials.Concat(swapsOn[b.path]).Where(m => m).ToList();
+                    var prop = b.propertyName.Substring("material.".Length).Split('.')[0];
+                    if (on.Any(m => PortalShaders.For(m) == PortalShaders.Poiyomi) && !on.Any(m => PortalShaders.LilToon.Recognizes(m) && m.HasProperty(prop)))
+                        dissolveAnims.Add($"{s.name} {b.propertyName}");
                 }
                 checkedCurves++;
                 var cp = CopyPath(s);
@@ -94,7 +106,9 @@ public static class PortalCheck
         sb.AppendLine($"portal bodies {wearer.Count}, clips {clips.Length}, animated curves on them {checkedCurves}");
         sb.AppendLine(missing.Count == 0 ? "OK: every toggle / material curve on a wearer body has a twin on the copy" : $"MISSING on the copy ({missing.Count}):");
         foreach (var kv in missing.OrderBy(k => k.Key)) sb.AppendLine($"  {kv.Key}  x{kv.Value}");
-        if (dissolveAnims.Count > 0) sb.AppendLine($"CLASH ({dissolveAnims.Count}): the avatar's own animations drive Poiyomi Dissolve on portal bodies. The portal cut IS that Dissolve (one per material), so while one of these plays it moves or switches off the cut, and the side that comes out doesn't play it: {string.Join(", ", dissolveAnims)}");
+        if (dissolveAnims.Count > 0) sb.AppendLine($"INFO ({dissolveAnims.Count}): the avatar's own Poiyomi Dissolve animations on portal bodies play on the copies too (the cut doesn't use Dissolve): {string.Join(", ", dissolveAnims)}");
+        int legacyLeft = PortalLegacy.InstallFilesLeft(avatar);
+        if (legacyLeft > 0) sb.AppendLine($"LEGACY ({legacyLeft}): install files from Echo Portals 0.2.4 or older are still cut by Poiyomi's Dissolve. Each build upgrades them on its own copies; Tools > Echo Portals > Upgrade materials updates the files (edit mode).");
         sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, unsupported/special {special}, POIYOMI OR LILTOON WITHOUT CUT {uncut.Count}");
         foreach (var u in uncut) sb.AppendLine("  " + u);
 
