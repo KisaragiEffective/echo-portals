@@ -75,9 +75,10 @@ public static partial class PortalMirror
             }
             foreach (var kv in blends) AnimationUtility.SetEditorCurve(target, kv.Key, kv.Value); clipsTouched++;
         }
+        string sps = SpsBodies(wearer, copiesOf, copyRoots[0], root, rig, clips, map);
         int rewired = PortalBuildClips.Rewire(d, map);
         AssetDatabase.SaveAssets();
-        return $"[Portal] mirror: {added} curves onto the copy in {clipsTouched} clips ({map.Count} build clones of the avatar's own clips, {rewired} motions rewired)" + Unlinked(unlinked, blendCurves, root);
+        return $"[Portal] mirror: {added} curves onto the copy in {clipsTouched} clips ({map.Count} build clones of the avatar's own clips, {rewired} motions rewired)" + Unlinked(unlinked, blendCurves, root) + sps;
     }
 
     // pointwise minimum at the union of key times (on/off and most property curves are constants)
@@ -179,6 +180,43 @@ public static partial class PortalMirror
         var ua = new List<Vector2>(); var ub = new List<Vector2>();
         a.GetUVs(0, ua); b.GetUVs(0, ub);
         return ua.SequenceEqual(ub);
+    }
+
+    // A lilToon portal body that is also an SPS plug: VRCFury patched its material (PortalSwapBuild gave the copies a patched
+    // copy variant), which keeps its plug's id and reads the bend its plug's resolver (BakedSpsPlug) works out for that id
+    // and the SPS player id. PortalSps gave exit 1 a copy of that resolver as player + 7, in the one clip that sets the SPS
+    // ids; the copy body on exit 1 must read that one, so it gets player + 7 in the same clip (the mirror above gave it the
+    // wearer's player id). Written after the mirror, whose minimum would undo it. Other copies (extra exits, twin, clone,
+    // reverse copy) have no resolver of their own and keep the wearer's player id: they bend like the wearer.
+    const string SpsIdLow = "material._SPS_IdLow", SpsIdHigh = "material._SPS_IdHigh", SpsPlayerHigh = "material._SPS_PlayerIdHigh";
+    const float SpsPlayerOffset = 7f;
+    static string SpsBodies(List<SkinnedMeshRenderer> wearer, Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform exit1,
+        Transform root, Transform rig, AnimationClip[] clips, Dictionary<AnimationClip, AnimationClip> map)
+    {
+        var plugs = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.LilToon.Recognizes(m))).ToList();
+        if (plugs.Count == 0) return "";
+        var plugPaths = new HashSet<string>(Paths(plugs, root));
+        string rigPath = AnimationUtility.CalculateTransformPath(rig, root) + "/";
+        var built = clips.Select(c => map.TryGetValue(c, out var m) ? m : c).Distinct().ToArray();
+        var idClips = built.Where(c => AnimationUtility.GetCurveBindings(c).Any(b => (b.propertyName == SpsIdLow || b.propertyName == SpsIdHigh)
+            && AnimationUtility.GetEditorCurve(c, b).keys.Any(k => k.value != 0f))).ToArray();
+        bool hasPlayer = built.Any(c => AnimationUtility.GetCurveBindings(c).Any(b => plugPaths.Contains(b.path) && b.propertyName == SpsPlayerHigh));
+        // PortalSps's copy resolvers: player + 7 on a rig path in that clip
+        bool resolverCopied = idClips.Length == 1 && AnimationUtility.GetCurveBindings(idClips[0]).Any(b => b.propertyName == SpsPlayerHigh
+            && b.path.StartsWith(rigPath, StringComparison.Ordinal) && AnimationUtility.GetEditorCurve(idClips[0], b).Evaluate(0) == SpsPlayerOffset);
+        string what = $"; SPS plug on {plugs.Count} portal bodies: ";
+        if (!hasPlayer) return what + "no SPS player curves (older VRCFury), the copy bends like you";
+        if (!resolverCopied) return what + $"WARNING the plug's resolver wasn't copied to the exit ({idClips.Length} clips set SPS ids), the copy bends like you";
+        var target = PortalBuildClips.Writable(idClips[0], map);
+        int n = 0;
+        foreach (var s in plugs)
+            foreach (var c in copiesOf[s].Where(c => c.transform.IsChildOf(exit1)))
+            {
+                AnimationUtility.SetEditorCurve(target, EditorCurveBinding.FloatCurve(AnimationUtility.CalculateTransformPath(c.transform, root), typeof(SkinnedMeshRenderer), SpsPlayerHigh),
+                    new AnimationCurve(new Keyframe(0f, SpsPlayerOffset)));
+                n++;
+            }
+        return what + $"copy = SPS player +{SpsPlayerOffset} on {n} copies (reads the exit's resolver)";
     }
 
     static IEnumerable<string> Paths(IEnumerable<SkinnedMeshRenderer> rs, Transform root) => rs.Select(r => AnimationUtility.CalculateTransformPath(r.transform, root));

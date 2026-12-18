@@ -48,10 +48,15 @@ public static class PortalSwapBuild
         var copy = PortalShaders.Cut(c);
         // VRCFury hands each renderer its own same-named build clone of a material, so wearer-like bodies match by name too
         if (wearerLike) return c == w || (wearer == null && Blank(c))
-                               || (c.name == w.name && copy == wearer && (wearer == null || copy.Inverted(c) == wearer.Inverted(w)));
-        if (wearer != null) return wearer.Inverted(w) ? c == w : copy == wearer && copy.Inverted(c) && c.name == w.name;
+                               || (c.name == w.name && copy == wearer && (wearer == null || copy.Inverted(c) == wearer.Inverted(w)) && SpsAlike(w, c));
+        if (wearer != null) return wearer.Inverted(w) ? c == w : copy == wearer && copy.Inverted(c) && c.name == w.name && SpsAlike(w, c);
         return Blank(c);
     }
+
+    // a lilToon portal body that is also an SPS plug: VRCFury patched only the wearer's material, so the installed copy
+    // variant (same name) would leave the copy's plug straight. Its copy variant is made from the patched material instead.
+    static bool SpsAlike(Material w, Material c) => PortalShaders.Cut(w) != PortalShaders.LilToon || w.HasProperty(SpsBake) == c.HasProperty(SpsBake);
+    const string SpsBake = "_SPS_Bake";
 
     public static string Apply(GameObject avatar)
     {

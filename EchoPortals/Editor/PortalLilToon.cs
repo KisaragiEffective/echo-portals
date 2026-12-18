@@ -8,6 +8,7 @@ internal sealed class PortalLilToon : IPortalShaderBackend
 {
     const string Prefix = "EchoPortals/lilToon";
     const string CopyProp = "_PortalCopy";
+    const string VersionProp = "_lilToonVersion";
     static readonly Dictionary<string, string> Shaders = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         { "lilToon", Prefix },
@@ -25,8 +26,15 @@ internal sealed class PortalLilToon : IPortalShaderBackend
     };
 
     public string Name => "lilToon";
-    static bool Custom(Material m) => m && m.shader && Shaders.ContainsValue(m.shader.name);
-    public bool Recognizes(Material m) => m && m.shader && (Shaders.ContainsKey(m.shader.name) || Custom(m));
+    // VRCFury's SPS patcher (-10000) gives a plug mesh's material its own copy of the shader, named
+    // Hidden/SPSPatched/<hash>. When that mesh is a lilToon portal body, Echo's cut is still in the patched
+    // shader, so Echo's shaders are also known by their portal properties.
+    static bool Custom(Material m) => m && m.shader && (Shaders.ContainsValue(m.shader.name)
+        || m.HasProperty(VersionProp) && m.HasProperty(CopyProp) && m.HasProperty(PortalShaderPatch.SizeProp));
+    public bool Recognizes(Material m) => m && m.shader && (Shaders.ContainsKey(m.shader.name) || Custom(m) || SpsPatched(m));
+    // a patched stock lilToon material (no cut): recognised so the build stops on it instead of skipping the slot
+    public static bool SpsPatched(Material m) => m && m.shader && m.HasProperty(VersionProp)
+        && (m.shader.name.StartsWith("Hidden/SPSPatched/", StringComparison.Ordinal) || m.shader.name.StartsWith("Hidden/Locked/SPSPatched/", StringComparison.Ordinal));
     public bool Unsupported(Material m) => m && m.shader && m.shader.name.Contains("lilToon") && !Recognizes(m);
 
     public bool IsCut(Material m) => Custom(m) && m.HasProperty(CopyProp) && m.GetFloat(CopyProp) == 0;
@@ -36,7 +44,14 @@ internal sealed class PortalLilToon : IPortalShaderBackend
     public bool CopyAssetOnInstall => false;
     public Material NewBuildCopy(Material source) => new Material(source);
     public void PrepareCut(Material copy, CutContext context) { }
-    public bool CanCut(Material copy, CutContext context) => Recognizes(context.Source);
+    public bool CanCut(Material copy, CutContext context)
+    {
+        var source = context.Source;
+        if (source && source.shader && !Shaders.ContainsKey(source.shader.name) && !Custom(source) && SpsPatched(source))
+            throw new InvalidOperationException("VRCFury's SPS patched this lilToon material before it had the portal cut (Echo can't add the cut to an SPS-patched shader). " +
+                "Install Echo Portals again after setting up the plug, so this mesh and its material swaps wear Echo's lilToon before the build.");
+        return Recognizes(source);
+    }
 
     public void EnableCut(Material copy, CutContext context)
     {
