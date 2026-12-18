@@ -12,6 +12,8 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
     {
         var rig = avatar.transform.Find(PortalBuilder.RigName);
         if (!rig) return true;
+        try { PortalRootBones.Verify(avatar, "during Echo's build steps"); }
+        catch (System.Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers: " + e.Message); }
         int fixedCount = 0;
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {

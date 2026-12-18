@@ -244,6 +244,9 @@ public sealed class PortalSwapBuildStep : IVRCSDKPreprocessAvatarCallback
     public bool OnPreprocessAvatar(GameObject avatar)
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        // the first Echo step that finds portal bodies by their frame: put back any a tool moved after NDMF (PortalRootBones)
+        try { PortalRootBones.Verify(avatar, "between NDMF and Echo's build steps (VRCFury, NDMF's optimizing phase or another tool)"); }
+        catch (Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers: " + e.Message); }
         try { Debug.Log(PortalSwapBuild.Apply(avatar)); return true; }
         catch (Exception e)
         {

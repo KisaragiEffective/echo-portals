@@ -57,6 +57,8 @@ lilToon has passed Unity play mode and upload build steps. It hasn't been tested
 - Avatars that already use Poiyomi's *Dissolve* effect for something else will clash with the portal: the portal cut
   *is* Poiyomi's Dissolve, and a material has only one. The install report names those materials, and the check
   lists the avatar's own Poiyomi Dissolve animations on portal parts.
+- **Modular Avatar** outfits work. Its *Mesh Settings* (bounds set on an outfit) move the outfit's meshes off the portal's
+  frame during the build; Echo Portals puts them back right after Modular Avatar runs and says so in the build log.
 - **d4rk Avatar Optimizer isn't supported yet.** It runs before Echo Portals at upload, merges meshes the portal has
   to keep apart and rebuilds the animator. If it's set to optimize the avatar, the build stops and says so: untick
   *Apply on Upload* on its component for that avatar (with no component, turn off d4rk's *Always Optimize on Upload*

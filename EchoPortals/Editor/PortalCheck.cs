@@ -116,6 +116,12 @@ public static class PortalCheck
             .Select(s => s.name).ToList();
         sb.AppendLine(outside.Count == 0 ? "OK: no supported Poiyomi or lilToon skin outside the portal set can be shown"
                                          : $"NOT PORTAL BODIES but can be shown ({outside.Count}, never cut or copied): {string.Join(", ", outside)}");
+        // portal bodies another tool took off Echo's frame (PortalRootBones): the install made them, the build lost them
+        var orphans = PortalRootBones.OrphanCopies(avatar);
+        if (orphans.Count > 0) sb.AppendLine($"WARNING LOST PORTAL BODIES ({orphans.Count}): their copy exists, but the mesh isn't on Echo's frame, so it's never cut: {string.Join("; ", orphans)}");
+        var cutOff = PortalRootBones.CutButNotBodies(avatar);
+        if (cutOff.Count > 0) sb.AppendLine($"WARNING CUT MATERIAL OFF THE FRAME ({cutOff.Count}): these meshes wear a portal material but aren't portal bodies (another tool changed their root bone?): {string.Join(", ", cutOff)}");
+        foreach (var note in PortalRootBones.NotesFor(avatar)) sb.AppendLine("last build: " + note);
 
         // dead curves caused by the portal: (a) a copy curve whose property is gone on the copy while the wearer's twin is
         // live; (b) a Thry renamed property (<prop>_<suffix>, tag 2) whose suffix no longer matches the material's (a copy named
