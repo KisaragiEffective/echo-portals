@@ -201,6 +201,8 @@ public sealed class PortalGuardBuild : IVRCSDKPreprocessAvatarCallback
     public bool OnPreprocessAvatar(GameObject avatar)
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        try { PortalLegacy.UpgradeInPlace(avatar, building: true); }
+        catch (Exception e) { Debug.LogWarning("[Echo Portals] Couldn't upgrade install materials. Continuing with step 90. " + e.Message); }
         string problem;
         try { problem = PortalGuard.Problem(avatar); }
         catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check couldn't run: " + e.Message); return true; }

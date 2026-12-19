@@ -189,15 +189,15 @@ removed (the build log warns).
 ### Updating from 0.2.4 or older
 
 Installs from 0.2.4 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's copies of your materials had their
-Dissolve, render mode (opaque became cutout) and render queue changed. You don't have to install again: every build
-(play mode or upload) gives those copies their own values back from your original materials, on build-only copies.
-**Tools > Echo Portals > Upgrade materials** does the same in place on Echo's install files (select the avatar, edit
-mode), so the check's LEGACY line goes away. A copy whose original can't be found keeps its other settings with
-Dissolve switched off, and the build log names it: remove Echo Portals and install it again for those (then add extra
-orange exits, the clone or full portaling again). An SPS plug material from 0.2.4 is SPS-patched again by the build
-when Echo can call your VRCFury version's SPS patcher (tested with VRCFury 1.1437); otherwise the build stops and asks you
-to run **Upgrade materials** first. After **Upgrade materials** there is no way back to 0.2.4 short of removing Echo
-Portals and installing 0.2.4 again. Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
+Dissolve, render mode and render queue changed. The first build, including play mode, backs up those install files
+in a dated `EchoPortalsBackup-...` folder beside `Assets`, then restores their values from your originals before
+VRCFury records defaults. All avatars sharing the files see the change. You can also select the avatar in edit mode
+and use **Tools > Echo Portals > Upgrade materials**. Check the log for skipped files. Step 90 still tries build
+copies for these, including materials already patched for SPS. If an original is missing, that build copy loses
+Dissolve. If you go back to 0.2.4 with the same install and shaders, close Unity and copy the backed-up `.mat`
+files back to their matching paths. Keep the existing `.meta` files.
+
+Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
 uncut, as in 0.2.4: you keep them, the copy shows nothing there (the build log and the check name them). A Poiyomi body
 that Thry can't lock but that 0.2.4 cut with its Dissolve (for example Poiyomi 7.3 Patreon shaders) stops the install and
 the build ("Thry can't lock ..."): switch it to Poiyomi Toon 8 or newer, or Pro.

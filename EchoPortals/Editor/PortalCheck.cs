@@ -109,7 +109,7 @@ public static class PortalCheck
         foreach (var kv in missing.OrderBy(k => k.Key)) sb.AppendLine($"  {kv.Key}  x{kv.Value}");
         if (dissolveAnims.Count > 0) sb.AppendLine($"INFO ({dissolveAnims.Count}): the avatar's own Poiyomi Dissolve animations on portal bodies play on the copies too (the cut doesn't use Dissolve): {string.Join(", ", dissolveAnims)}");
         int legacyLeft = PortalLegacy.InstallFilesLeft(avatar);
-        if (legacyLeft > 0) sb.AppendLine($"LEGACY ({legacyLeft}): install files from Echo Portals 0.2.4 or older are still cut by Poiyomi's Dissolve. Each build upgrades them on its own copies; Tools > Echo Portals > Upgrade materials updates the files (edit mode).");
+        if (legacyLeft > 0) sb.AppendLine($"LEGACY ({legacyLeft}): some install files still use Poiyomi's Dissolve for the cut. Builds back up and upgrade install files first, then try build copies for any left over. Check the build log or use Tools > Echo Portals > Upgrade materials in edit mode.");
         sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, unsupported/special {special}, extras left uncut (as in 0.2.4) {extras.Count}, POIYOMI OR LILTOON WITHOUT CUT {uncut.Count}");
         foreach (var u in uncut) sb.AppendLine("  " + u);
         if (extras.Count > 0) sb.AppendLine("  extras left uncut (Thry can't lock them; you keep them, the copy shows nothing there): " + string.Join(", ", extras));

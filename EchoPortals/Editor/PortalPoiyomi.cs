@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -287,8 +288,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 // Installs up to 0.2.4 made the Poiyomi cut out of Poiyomi's own Dissolve: Echo's copies of your materials had their
 // Dissolve, render mode (opaque -> cutout) and queue changed, and the avatar's own Dissolve was gone on the portal parts.
 // 0.2.5 cuts with its own code, so those copies get these values back from your original materials (which Echo never
-// changed). The build does it on build-only copies, so an old install works without a reinstall (your install files stay
-// as they are); Tools > Echo Portals > Upgrade materials does it in place on Echo's own install files.
+// changed). Upgrade the install before other builders record defaults. Step 90 handles remaining legacy materials.
 public static class PortalLegacy
 {
     [Serializable] class Skin { public string path; public string[] mats; public string rootBone; }
@@ -432,7 +432,7 @@ public static class PortalLegacy
     // ---- the upgrade ----
     // an unlocked in-memory copy of legacy with what 0.2.4 overwrote taken back from source, tagged with its side.
     // No source: Dissolve off (the old cut), everything else as it is.
-    static Material Restore(Material legacy, Material source)
+    static Material Restore(Material legacy, Material source, bool inPlace = false, bool building = false)
     {
         bool copy = PortalShaders.Poiyomi.Inverted(legacy, checkProperty: false);
         var up = PortalPoiyomi.DetachedCopy(legacy, legacy.name) ?? throw new Exception(PortalPoiyomi.UnlockFailure(legacy));
@@ -444,6 +444,7 @@ public static class PortalLegacy
             {
                 src = PortalPoiyomi.Locked(source) ? PortalPoiyomi.DetachedCopy(source, source.name) : source;
                 own = src && src != source;
+                if (inPlace && !src) throw new Exception(PortalPoiyomi.UnlockFailure(source));
             }
             var sh = up.shader;
             if (src || unlit)
@@ -484,10 +485,16 @@ public static class PortalLegacy
                 if (up.HasProperty("_SphericalDissolveRadius")) up.SetFloat("_SphericalDissolveRadius", 0);
                 up.DisableKeyword("DISTORT");
             }
+            // Unlocking before Apply During Upload can hide properties that its actions still need.
+            bool hidesProperties = building && PortalPoiyomi.Locked(legacy) &&
+                Enumerable.Range(0, legacy.shader.GetPropertyCount()).Any(i => !up.HasProperty(legacy.shader.GetPropertyName(i)));
+            if (inPlace && (IsLegacy(up) || !PortalPoiyomi.Lockable(up) || hidesProperties))
+                throw new Exception("can't safely restore the shader properties");
+            PortalPoiyomi.SetSide(up, copy);
+            return up;
         }
+        catch { UnityEngine.Object.DestroyImmediate(up); throw; }
         finally { if (own) UnityEngine.Object.DestroyImmediate(src); }
-        PortalPoiyomi.SetSide(up, copy);
-        return up;
     }
 
     static string Summary(int restored, List<string> lost, string where) =>
@@ -557,8 +564,7 @@ public static class PortalLegacy
             PortalBuildClips.Rewire(d, map);
         }
         AssetDatabase.SaveAssets();
-        return Summary(found.Count - lost.Count, lost, $" on build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")}); your install files are unchanged. " +
-                                                       "Tools > Echo Portals > Upgrade materials updates them for good");
+        return Summary(found.Count - lost.Count, lost, $" on step 90 build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")})");
     }
 
     // VRCFury (-10000, before this step) SPS-patched a plug material on its locked shader. Restore() unlocks it, which
@@ -617,36 +623,85 @@ public static class PortalLegacy
         EditorUtility.SetDirty(up);
     }
 
-    // in place on Echo's own install files of this avatar (every .mat in its install folders' Mats); the originals and
-    // everything else stay as they are
-    public static string UpgradeInPlace(GameObject avatar)
+    public static string UpgradeInPlace(GameObject avatar) => UpgradeInPlace(avatar, building: false);
+
+    // Find installs by shared assets, even on a renamed clone. Resolve both sides before changing either one.
+    internal static string UpgradeInPlace(GameObject avatar, bool building)
     {
         var root = avatar.transform;
         var works = new HashSet<string>(avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)
             .Where(m => m).Select(m => WorkOf(AssetDatabase.GetAssetPath(m))).Where(w => w != null));
         var files = works.Where(w => AssetDatabase.IsValidFolder(w + "/Mats"))
             .SelectMany(w => AssetDatabase.FindAssets("t:Material", new[] { w + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath))
-            .Distinct().OrderBy(p => p, StringComparer.Ordinal).ToList();
-        var l = new Lookup(); var lost = new List<string>(); var blocked = new List<string>(); int n = 0;
-        foreach (var path in files)
+            .Where(p => p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase) && works.Contains(WorkOf(p)))
+            .Distinct().OrderBy(p => p, StringComparer.Ordinal);
+        var l = new Lookup(); var blocked = new List<string>(); int n = 0;
+        var ready = new List<(string path, Material legacy, Material up)>();
+        var backup = $"EchoPortalsBackup-{DateTime.Now:yyyyMMdd-HHmmss-fffffff}";
+        if (!Path.GetFullPath("Assets").Replace('\\', '/').Equals(Application.dataPath, StringComparison.OrdinalIgnoreCase) || Directory.Exists(backup))
+            throw new IOException("Can't create a new backup in the project folder.");
+        try
         {
-            var legacy = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (!IsLegacy(legacy)) continue;
-            // a shader Thry can't lock (e.g. Poiyomi 7.3 Patreon): converting it would leave a part no build can cut; keep
-            // 0.2.4's Dissolve cut on it until the part is moved to a shader Thry can lock
-            if (PortalPoiyomi.CantLock(legacy) != null)
-            { blocked.Add($"'{legacy.name}': Thry can't lock <{legacy.shader.name}>: move this part to Poiyomi Toon 8+ or Pro, then run Upgrade again"); continue; }
-            var source = SourceOf(l, legacy, root, out var how);
-            if (!source) lost.Add($"{legacy.name} ({how})");
-            var up = Restore(legacy, source);
-            try { PortalShaders.SaveCopy(up, path, legacy); }
-            finally { if (!EditorUtility.IsPersistent(up)) UnityEngine.Object.DestroyImmediate(up); }
-            n++;
+            foreach (var path in files)
+            try
+            {
+                var legacy = AssetDatabase.LoadMainAssetAtPath(path) as Material;
+                if (!IsLegacy(legacy)) continue;
+                for (var p = path; !string.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
+                    if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new IOException("linked file or folder");
+                var rec = RecordIn(l, WorkOf(path));
+                var id = AssetDatabase.AssetPathToGUID(path) + ":";
+                if (rec == null || rec.skins.Any(s => s.mats != null && s.mats.Any(r => r != null && r.StartsWith(id, StringComparison.Ordinal))))
+                    throw new Exception("can't verify this is an install copy");
+                if (EditorUtility.IsDirty(legacy) || !AssetDatabase.IsOpenForEdit(legacy) || new FileInfo(path).IsReadOnly)
+                    throw new Exception("read-only or has unsaved changes");
+                if (PortalPoiyomi.CantLock(legacy) is string why) throw new Exception(why);
+                if (building && WasSps(legacy)) throw new Exception("already patched for SPS");
+                var source = SourceOf(l, legacy, root, out var how);
+                if (!source || !source.shader || IsLegacy(source)) throw new Exception("can't use the original (" + how + ")");
+                ready.Add((path, legacy, Restore(legacy, source, inPlace: true, building: building)));
+            }
+            catch (Exception e) { blocked.Add(Path.GetFileName(path) + " - " + e.Message); }
+
+            // Finish every backup before the first write. Preserve relative paths and never replace an older copy.
+            foreach (var (path, _, _) in ready)
+            {
+                var copy = backup + "/" + path;
+                Directory.CreateDirectory(Path.GetDirectoryName(copy));
+                File.Copy(path, copy);
+                if (!File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(path))) throw new IOException("Backup verification failed for " + path);
+            }
+            foreach (var (path, legacy, up) in ready)
+            try { SaveUpgrade(path, legacy, up, backup + "/" + path); n++; }
+            catch (Exception e) { blocked.Add(Path.GetFileName(path) + " - " + e.Message); }
         }
-        AssetDatabase.SaveAssets();
-        var skipped = blocked.Count > 0 ? $"\nWARNING {blocked.Count} left as they were (still cut by Dissolve; the build stops on them): {string.Join("; ", blocked.Take(8))}" + (blocked.Count > 8 ? $" (+{blocked.Count - 8} more)" : "") : "";
-        if (n == 0) return $"[Echo Portals] nothing to upgrade on {avatar.name}: no portal material is cut by Poiyomi's Dissolve ({files.Count} install files checked)" + skipped;
-        return Summary(n - lost.Count, lost, $" in {string.Join(", ", works)}") + skipped;
+        finally { foreach (var item in ready) UnityEngine.Object.DestroyImmediate(item.up); }
+        if (ready.Count == 0 && blocked.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
+        var report = $"[Echo Portals] Upgraded {n} install material(s) in place." + (ready.Count > 0 ? $" Backup in project folder {backup}." : "") +
+            (blocked.Count > 0 ? $" Skipped {blocked.Count}. Step 90 will try build copies. {string.Join(" | ", blocked.Take(3))}" : "");
+        if (blocked.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
+        return report;
+    }
+
+    static void SaveUpgrade(string path, Material legacy, Material up, string backup)
+    {
+        var before = UnityEngine.Object.Instantiate(legacy);
+        try
+        {
+            before.name = legacy.name;
+            PortalShaders.SaveCopy(up, path, legacy);
+            AssetDatabase.SaveAssetIfDirty(legacy);
+            var saved = File.ReadAllBytes(path);
+            if (EditorUtility.IsDirty(legacy) || saved.Length == 0 || saved.SequenceEqual(File.ReadAllBytes(backup)))
+                throw new IOException("Unity didn't save the material");
+        }
+        catch
+        {
+            try { EditorUtility.CopySerialized(before, legacy); EditorUtility.ClearDirty(legacy); }
+            finally { File.Copy(backup, path, true); }
+            throw;
+        }
+        finally { UnityEngine.Object.DestroyImmediate(before); }
     }
 
     // legacy copies still on this avatar (renderers; for the check)
@@ -698,7 +753,6 @@ public static class PortalLegacy
         try
         {
             var report = UpgradeInPlace(d.gameObject);
-            Debug.Log(report);
             EditorUtility.DisplayDialog("Echo Portals", report.Replace("[Portal] ", "").Replace("[Echo Portals] ", ""), "OK");
         }
         catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
