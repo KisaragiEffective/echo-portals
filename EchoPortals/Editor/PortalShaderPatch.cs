@@ -134,11 +134,13 @@ public static class PortalShaderPatch
         var byIndex = Regex.Matches(src, @"poiMesh\.uv\[\s*([A-Za-z_]\w*)\s*\]").Cast<Match>().Select(x => FunctionAt(x.Index)).Where(f => f != null).Distinct().ToList();
         foreach (var l in Regex.Matches(src, @"poiMesh\.uv\[(\d+)\]\s*=\s*calculatelocalUV\s*\(").Cast<Match>().Select(x => x.Groups[1].Value).Distinct())
         {
-            var direct = Regex.Match(src, $@"poiMesh\.uv\[\s*{l}(\.0+)?\s*\](?!\s*=[^=])");
+            // the local UV channel read directly (a constant index, maybe cast), or through an index an animation can
+            // change (a property left in the locked shader: it may select the local channel)
+            var direct = Regex.Match(src, $@"poiMesh\.uv\[\s*(?:\(\s*\w+\s*\)\s*)?(?:{l}(?:\.0+)?|_\w+)\s*\](?!\s*=[^=])");
             if (direct.Success) return "local UVs: " + src.Substring(Math.Max(0, direct.Index - 80), Math.Min(160, src.Length - Math.Max(0, direct.Index - 80))).Trim();
             foreach (var f in byIndex)
                 foreach (Match call in Regex.Matches(src, $@"\b{Regex.Escape(f)}\s*\("))
-                    if (Arguments(src, call.Index + call.Length).Any(a => Regex.IsMatch(a, $@"^{l}(\.0+)?$"))) return $"local UVs through {f}(...)";
+                    if (Arguments(src, call.Index + call.Length).Any(a => Regex.IsMatch(a, $@"^(?:\(\s*\w+\s*\)\s*)?{l}(?:\.0+)?$"))) return $"local UVs through {f}(...)";
         }
         return null;
     }
