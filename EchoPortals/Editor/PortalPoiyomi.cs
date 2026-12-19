@@ -103,6 +103,15 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     // and queue stay. Poiyomi's Extras without Thry's optimizer (Fake Shadow, StencilInvis, MasterScanner) can't be locked, so
     // they stay uncut, as in 0.2.4: the wearer keeps them, the copy shows nothing there.
     public static bool Lockable(Material m) => m && m.shader && (Locked(m) || PortalThry.CanLock(m.shader));
+    // 0.2.4's cut criterion: Poiyomi with point-to-point Dissolve (0.2.4 cut such a body even where Thry can't lock it,
+    // e.g. Poiyomi 7.3 Patreon Tessellation / Wireframe / LocalParticles)
+    public static bool HasP2PDissolve(Material m) => m && m.HasProperty("_EnableDissolve") && m.HasProperty("_DissolveP2PWorldLocal");
+    // a Poiyomi body Echo can't cut although 0.2.4 did: never left uncut in silence (install refuses, the build stops)
+    public static string CantLock(Material m) =>
+        m && m.shader && !Locked(m) && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 && !PortalThry.CanLock(m.shader) && HasP2PDissolve(m)
+            ? $"Thry can't lock <{m.shader.name}> ('{m.name}'), so Echo Portals can't add its portal cut (0.2.4 cut it with Poiyomi's Dissolve). " +
+              "Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 8 or newer, or Pro)"
+            : null;
     public bool CanCut(Material unlocked, CutContext context)
     {
         if (Locked(unlocked)) return false;
@@ -151,6 +160,8 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         if (sh.Contains("SPSPatched/"))
             throw new Exception($"'{m.name}' is SPS-patched on an unlocked shader <{sh}> (an optimizer's lockdown?): Echo can only add the portal cut to Thry-locked Poiyomi. " +
                                 "Switch that optimizer's shader lockdown off for this avatar.");
+        if (!PortalThry.CanLock(m.shader))
+            throw new Exception($"Thry can't lock <{sh}> ('{m.name}'), so Echo Portals can't add its portal cut. Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 8 or newer, or Pro).");
         PortalPaths.Ensure(PortalPaths.BuildCache);
         var src = PortalBuildClips.Reuse(m, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
         KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names

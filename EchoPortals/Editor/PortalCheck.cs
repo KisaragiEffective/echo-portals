@@ -95,11 +95,12 @@ public static class PortalCheck
         foreach (var clip in clips)
             foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal) && (wearer.ContainsKey(b.path) || b.path.StartsWith(PortalBuilder.RigName + "/"))))
                 foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m) mats.Add(m);
-        int cut = 0, special = 0; var uncut = new List<string>();
+        int cut = 0, special = 0; var uncut = new List<string>(); var extras = new List<string>();
         foreach (var m in mats)
         {
             if (PortalShaders.Cut(m) != null) cut++;
             else if (m.shader.name.StartsWith("PortalLab/") || PortalShaders.Named(m) == null) special++;   // Nothing / stencil / custom: stays on the wearer, hidden on the copy
+            else if (PortalCutGuard.AcceptedExtra(m)) extras.Add(m.name + " (" + m.shader.name + ")");   // Poiyomi extras Thry can't lock
             else uncut.Add(m.name + " (" + m.shader.name + ")");
         }
 
@@ -109,8 +110,9 @@ public static class PortalCheck
         if (dissolveAnims.Count > 0) sb.AppendLine($"INFO ({dissolveAnims.Count}): the avatar's own Poiyomi Dissolve animations on portal bodies play on the copies too (the cut doesn't use Dissolve): {string.Join(", ", dissolveAnims)}");
         int legacyLeft = PortalLegacy.InstallFilesLeft(avatar);
         if (legacyLeft > 0) sb.AppendLine($"LEGACY ({legacyLeft}): install files from Echo Portals 0.2.4 or older are still cut by Poiyomi's Dissolve. Each build upgrades them on its own copies; Tools > Echo Portals > Upgrade materials updates the files (edit mode).");
-        sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, unsupported/special {special}, POIYOMI OR LILTOON WITHOUT CUT {uncut.Count}");
+        sb.AppendLine($"materials reachable: {mats.Count} - cut {cut}, unsupported/special {special}, extras left uncut (as in 0.2.4) {extras.Count}, POIYOMI OR LILTOON WITHOUT CUT {uncut.Count}");
         foreach (var u in uncut) sb.AppendLine("  " + u);
+        if (extras.Count > 0) sb.AppendLine("  extras left uncut (Thry can't lock them; you keep them, the copy shows nothing there): " + string.Join(", ", extras));
 
         // skins that aren't portal bodies but can be on (now, or switched on by a menu): they'd never be cut / copied
         var toggled = new HashSet<string>(clips.SelectMany(c => AnimationUtility.GetCurveBindings(c))

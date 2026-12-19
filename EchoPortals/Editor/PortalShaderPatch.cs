@@ -501,14 +501,19 @@ public static class PortalShaderPatch
 // cut, or the build stops (a part that would show uncut on both sides of the portal). Other shaders are left as before.
 public static class PortalCutGuard
 {
+    // a Poiyomi extra Thry can't lock and without point-to-point Dissolve (Fake Shadow, StencilInvis, MasterScanner): left
+    // uncut on purpose, as in 0.2.4 (the build log and the check name them)
+    public static bool AcceptedExtra(Material m) => m && !PortalPoiyomi.Tagged(m) && !PortalPoiyomi.LegacyCut(m) && PortalShaders.Poiyomi.Recognizes(m)
+                                                    && !PortalPoiyomi.Lockable(m) && !PortalPoiyomi.HasP2PDissolve(m);
+
     public static string Uncut(Material m)
     {
         if (!m) return null;
         bool tagged = PortalPoiyomi.Tagged(m);
         if (tagged || PortalShaders.Poiyomi.Recognizes(m) || PortalPoiyomi.LegacyCut(m))
         {
-            // a Poiyomi extra Thry can't lock (Fake Shadow, StencilInvis, ...) is left uncut on purpose, as in 0.2.4
-            if (!tagged && !PortalPoiyomi.LegacyCut(m) && !PortalPoiyomi.Lockable(m)) return null;
+            if (AcceptedExtra(m)) return null;
+            if (PortalPoiyomi.CantLock(m) is string cant) return cant;
             var sh = m.shader;
             if (sh && sh.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal) && m.HasProperty(PortalShaderPatch.CopyProp)) return null;
             return $"'{m.name}' <{(sh ? sh.name : "no shader")}> isn't on Echo's patched Poiyomi shader" +
@@ -519,12 +524,14 @@ public static class PortalCutGuard
         return null;
     }
 
-    public static void Check(GameObject avatar)
+    // the extras accepted uncut, by slot ("" if none); throws if any part is left uncut otherwise
+    public static string Check(GameObject avatar)
     {
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
-        if (!rig) return;
+        if (!rig) return "";
         var bad = new List<string>();
+        var extras = new List<string>();
         var bodies = new HashSet<string>();
         foreach (var s in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
@@ -532,7 +539,11 @@ public static class PortalCutGuard
             var path = AnimationUtility.CalculateTransformPath(s.transform, root);
             bodies.Add(path);
             var mats = s.sharedMaterials;
-            for (int i = 0; i < mats.Length; i++) if (Uncut(mats[i]) is string w) bad.Add($"{path} slot {i}: {w}");
+            for (int i = 0; i < mats.Length; i++)
+            {
+                if (Uncut(mats[i]) is string w) bad.Add($"{path} slot {i}: {w}");
+                else if (AcceptedExtra(mats[i])) extras.Add($"{path} slot {i} '{mats[i].name}' <{mats[i].shader.name}>");
+            }
         }
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         if (d)
@@ -543,6 +554,7 @@ public static class PortalCutGuard
         if (bad.Count > 0)
             throw new Exception($"{bad.Distinct().Count()} portal part material(s) reached the end of the build without the portal cut. " +
                 "Another tool may have replaced them after Echo's shader step. " + string.Join("; ", bad.Distinct().Take(6)) + (bad.Distinct().Count() > 6 ? " (+more)" : ""));
+        return string.Join("; ", extras.Distinct());
     }
 }
 
@@ -553,7 +565,12 @@ public sealed class PortalCutGuardBuild : IVRCSDKPreprocessAvatarCallback
     public bool OnPreprocessAvatar(GameObject avatar)
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
-        try { PortalCutGuard.Check(avatar); Debug.Log("[Portal] cut guard: every Poiyomi and lilToon portal part is cut"); return true; }
+        try
+        {
+            var extras = PortalCutGuard.Check(avatar);
+            Debug.Log("[Portal] cut guard: every cuttable Poiyomi and lilToon portal part is cut" + (extras.Length > 0 ? $"; extras left uncut (as in 0.2.4): {extras}" : ""));
+            return true;
+        }
         catch (Exception e) { PortalLog.Failed("cut guard", e); return false; }
     }
 }

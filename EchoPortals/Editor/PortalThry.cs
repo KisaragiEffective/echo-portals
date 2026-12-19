@@ -40,6 +40,8 @@ public static class PortalThry
     public static bool CanLock(Shader s)
     {
         if (!s) return false;
+        // every Thry lock button is _ShaderOptimizerEnabled; asked first because Thry keeps a "no" per shader for the session
+        if (s.FindPropertyIndex("_ShaderOptimizerEnabled") >= 0) return true;
         var t = FindOptimizer();
         var check = t?.GetMethod("IsShaderUsingThryOptimizer", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(Shader) }, null);
         if (check != null && check.ReturnType == typeof(bool))
