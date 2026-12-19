@@ -146,8 +146,9 @@ changes your hair colour, the part coming out changes too. Supported Poiyomi and
 get the cut on both sides without a reinstall.
 
 Your own clips, controllers and materials are never edited at build time. The build works on copies in
-`Assets/_PortalPatched`, a cache you can delete while Unity is closed. The patched shaders are saved next to
-Poiyomi's own locked shaders.
+`Assets/_PortalPatched`, a cache you can delete while Unity is closed. The one exception is Echo's own install
+materials from 0.2.4 or older, which the first build upgrades (see "Updating from 0.2.4 or older").
+The patched shaders are saved next to Poiyomi's own locked shaders.
 
 ## If play mode or the upload fails
 

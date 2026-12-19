@@ -41,7 +41,7 @@ public static class PortalGuard
         // its own try: if it can't run, the other checks still do
         List<string> stuck;
         try { stuck = StuckToggles(avatar, out var unreadable); if (unreadable.Count > 0) Debug.LogWarning("[Echo Portals] pre-check couldn't read these menu toggles (newer VRCFury?), not checked: " + string.Join(", ", unreadable)); }
-        catch { Debug.LogWarning("[Echo Portals] The menu toggle check couldn't run."); stuck = new List<string>(); }
+        catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check: the menu toggle check couldn't run: " + e.Message); stuck = new List<string>(); }
         if (stuck.Count > 0)
             problems.Add("These parts of Echo Portals menu toggles are already set in the scene the way the toggle sets them when " +
                 "on, so they would stay that way with the toggle off (VRCFury takes each toggle's \"off\" from the scene):\n  - " +
@@ -202,10 +202,10 @@ public sealed class PortalGuardBuild : IVRCSDKPreprocessAvatarCallback
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
         try { PortalLegacy.UpgradeInPlace(avatar, building: true); }
-        catch { Debug.LogWarning("[Echo Portals] Couldn't prepare or back up the install materials. Echo will try build copies later in the build."); }
+        catch (Exception e) { Debug.LogWarning("[Echo Portals] Couldn't prepare or back up the install materials. Echo will try build copies later in the build. " + e.Message); }
         string problem;
         try { problem = PortalGuard.Problem(avatar); }
-        catch { Debug.LogWarning("[Echo Portals] The pre-check couldn't run."); return true; }
+        catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check couldn't run: " + e.Message); return true; }
         if (problem == null) return true;
         PortalLog.Failed("pre-check", new Exception(problem));
         return false;

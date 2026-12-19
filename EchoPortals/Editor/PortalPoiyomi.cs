@@ -610,7 +610,7 @@ public static class PortalLegacy
             if (!PortalThry.Lock(up) || !PortalPoiyomi.Locked(up)) throw SpsStop(legacy, "Thry couldn't lock the upgraded copy");
             patch.Invoke(null, patch.GetParameters().Length == 3 ? new object[] { up, false, blendshapes } : new object[] { up, false });
         }
-        catch (System.Reflection.TargetInvocationException) { throw SpsStop(legacy, "VRCFury's SPS patcher failed"); }
+        catch (System.Reflection.TargetInvocationException e) { throw SpsStop(legacy, "VRCFury's SPS patcher failed: " + e.InnerException?.Message); }
         if (!up.shader || !up.shader.name.Contains("SPSPatched/") || !up.HasProperty("_SPS_Bake")) throw SpsStop(legacy, $"the copy came out on <{(up.shader ? up.shader.name : "no shader")}>");
         // the plug's SPS values as VRCFury set them on the material it patched
         var sh = up.shader;
@@ -672,7 +672,10 @@ public static class PortalLegacy
                         .Where(x => IsLegacy(x.legacy)).ToList();
                     if (items.Count == 0) continue;
                     found += items.Count;
-                    var source = SourceOf(l, items[0].legacy, root, out _);
+                    var source = SourceOf(l, items[0].legacy, root, out var how);
+                    // A matching name can be your own duplicate, or another material when the original is gone. Not certain enough
+                    // for an automatic change to the files: only a recorded body slot or a swap copy's source id is.
+                    if (building && source && how.EndsWith("by name", StringComparison.Ordinal)) throw new Skip("its original is only known by name");
                     var work = WorkOf(pair.Key);
                     if (pair.Key == work + "/Mats/" + file)
                     {
@@ -704,7 +707,7 @@ public static class PortalLegacy
                 {
                     if (group) failed.Add(group);
                     if (e is RenamedProperties) renamed.Add(file);
-                    else blocked.Add(file + " - " + ((e as Skip)?.reason ?? "couldn't prepare the material"));
+                    else blocked.Add(file + " - " + ((e as Skip)?.reason ?? "couldn't prepare the material: " + e.Message));
                 }
             }
 
@@ -732,11 +735,11 @@ public static class PortalLegacy
                             throw new IOException();
                     }
                 }
-                catch
+                catch (Exception e)
                 {
                     foreach (var item in group.Take(attempted))
                         if (!Rollback(item.path, item.legacy, backup + "/" + item.path)) errors++;
-                    blocked.Add(Path.GetFileName(group.First().path) + " - couldn't save the group");
+                    blocked.Add(Path.GetFileName(group.First().path) + " - couldn't save the group: " + e.Message);
                     continue;
                 }
                 n += attempted;
@@ -827,10 +830,10 @@ public static class PortalLegacy
             var report = UpgradeInPlace(d.gameObject);
             EditorUtility.DisplayDialog("Echo Portals", report.Replace("[Portal] ", "").Replace("[Echo Portals] ", ""), "OK");
         }
-        catch
+        catch (Exception e)
         {
             const string message = "Couldn't prepare or back up the install materials. Check that the project folder is writable and has enough space.";
-            Debug.LogError("[Echo Portals] " + message);
+            Debug.LogError("[Echo Portals] " + message + "\n" + e);
             EditorUtility.DisplayDialog("Echo Portals", message, "OK");
         }
     }
