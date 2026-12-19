@@ -627,11 +627,15 @@ public static class PortalLegacy
         var files = works.Where(w => AssetDatabase.IsValidFolder(w + "/Mats"))
             .SelectMany(w => AssetDatabase.FindAssets("t:Material", new[] { w + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath))
             .Distinct().OrderBy(p => p, StringComparer.Ordinal).ToList();
-        var l = new Lookup(); var lost = new List<string>(); int n = 0;
+        var l = new Lookup(); var lost = new List<string>(); var blocked = new List<string>(); int n = 0;
         foreach (var path in files)
         {
             var legacy = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (!IsLegacy(legacy)) continue;
+            // a shader Thry can't lock (e.g. Poiyomi 7.3 Patreon): converting it would leave a part no build can cut; keep
+            // 0.2.4's Dissolve cut on it until the part is moved to a shader Thry can lock
+            if (PortalPoiyomi.CantLock(legacy) != null)
+            { blocked.Add($"'{legacy.name}': Thry can't lock <{legacy.shader.name}>: move this part to Poiyomi Toon 8+ or Pro, then run Upgrade again"); continue; }
             var source = SourceOf(l, legacy, root, out var how);
             if (!source) lost.Add($"{legacy.name} ({how})");
             var up = Restore(legacy, source);
@@ -640,8 +644,9 @@ public static class PortalLegacy
             n++;
         }
         AssetDatabase.SaveAssets();
-        if (n == 0) return $"[Echo Portals] nothing to upgrade on {avatar.name}: no portal material is cut by Poiyomi's Dissolve ({files.Count} install files checked)";
-        return Summary(n - lost.Count, lost, $" in {string.Join(", ", works)}");
+        var skipped = blocked.Count > 0 ? $"\nWARNING {blocked.Count} left as they were (still cut by Dissolve; the build stops on them): {string.Join("; ", blocked.Take(8))}" + (blocked.Count > 8 ? $" (+{blocked.Count - 8} more)" : "") : "";
+        if (n == 0) return $"[Echo Portals] nothing to upgrade on {avatar.name}: no portal material is cut by Poiyomi's Dissolve ({files.Count} install files checked)" + skipped;
+        return Summary(n - lost.Count, lost, $" in {string.Join(", ", works)}") + skipped;
     }
 
     // legacy copies still on this avatar (renderers; for the check)

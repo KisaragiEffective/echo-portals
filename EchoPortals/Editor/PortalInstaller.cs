@@ -113,7 +113,8 @@ public static class PortalInstaller
         var missing = Needed.Where(b => !anim.GetBoneTransform(b)).ToArray();
         if (missing.Length > 0) throw new Exception("the avatar's humanoid rig needs these bones mapped (Rig tab of the model's import settings): " + string.Join(", ", missing));
         // a Poiyomi body that 0.2.4 cut but Thry can't lock: refuse before anything changes (never leave it uncut in silence)
-        var cant = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).SelectMany(s => s.sharedMaterials).Where(m => m).Distinct()
+        // (only skins the builder can make portal bodies: not EditorOnly, not without a mesh, not SPS toys)
+        var cant = PortalBuilder.BodySkins(root).SelectMany(s => s.sharedMaterials).Where(m => m).Distinct()
             .Select(PortalPoiyomi.CantLock).Where(w => w != null).ToList();
         if (cant.Count > 0) throw new Exception(string.Join("; ", cant.Take(6)) + (cant.Count > 6 ? $" (+{cant.Count - 6} more)" : ""));
         var work = WorkFolder(root);

@@ -168,9 +168,7 @@ public static class PortalBuilder
         var copies = new Dictionary<Material, Material>();
         Material PortalMat(Material m) => PortalMatCopy(m, matFolder, copies);
 
-        // hidden skins too (wardrobe that's off by default can be switched on by a menu); EditorOnly never ships
-        bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
-        var skins = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh && !EditorOnly(s.transform)).ToList();
+        var skins = CandidateSkins(root).ToList();
         var portalSkins = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         var names = new HashSet<string>();
         var sdf = new Dictionary<Material, Quaternion>();
@@ -301,6 +299,14 @@ public static class PortalBuilder
     // SPS toys (VRCFury Haptic Plug): VRCFury deforms them in their own shader at runtime; a copy can't follow that, so they
     // stay normal skins on the wearer
     static readonly Type SpsPlug = Type.GetType("VF.Component.VRCFuryHapticPlug, VRCFury");
+    // skins the installer considers for portal bodies: hidden ones too (wardrobe that's off by default can be switched on by
+    // a menu), not EditorOnly (never ships), not without a mesh
+    static bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
+    internal static IEnumerable<SkinnedMeshRenderer> CandidateSkins(GameObject root) =>
+        root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh && !EditorOnly(s.transform));
+    // ... minus SPS toys, which stay normal skins on the wearer
+    internal static IEnumerable<SkinnedMeshRenderer> BodySkins(GameObject root) => CandidateSkins(root).Where(s => !IsSpsPlug(s.transform, root.transform));
+
     static bool IsSpsPlug(Transform t, Transform root)
     {
         if (SpsPlug == null) return false;
