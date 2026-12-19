@@ -99,16 +99,20 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 
     static Shader UnlitReplacement() => Shader.Find(".poiyomi/Old Versions/10.0/Poiyomi Pro") ?? Shader.Find(".poiyomi/Poiyomi Toon");
 
-    // Any Poiyomi (the build adds the cut to its locked shader). The material's own Dissolve, render mode and queue stay.
+    // Any Poiyomi that Thry can lock (the build adds the cut to its locked shader). The material's own Dissolve, render mode
+    // and queue stay. Poiyomi's Extras without Thry's optimizer (Fake Shadow, StencilInvis, MasterScanner) can't be locked, so
+    // they stay uncut, as in 0.2.4: the wearer keeps them, the copy shows nothing there.
+    public static bool Lockable(Material m) => m && m.shader && (Locked(m) || PortalThry.CanLock(m.shader));
     public bool CanCut(Material unlocked, CutContext context)
     {
         if (Locked(unlocked)) return false;
         if (context.Stage == CutStage.BuildSwap)
         {
             if (!Recognizes(unlocked)) throw new Exception($"its shader {unlocked.shader.name} isn't Poiyomi");
+            if (!Lockable(unlocked)) throw new Exception($"its shader {unlocked.shader.name} has no Thry shader optimizer (a Poiyomi extra), so it can't be locked and cut");
             return true;
         }
-        return Recognizes(unlocked) || (context.Stage == CutStage.Body && context.Source.shader.name == "Unlit/Color" && UnlitReplacement() != null);
+        return Recognizes(unlocked) && Lockable(unlocked) || (context.Stage == CutStage.Body && context.Source.shader.name == "Unlit/Color" && UnlitReplacement() != null);
     }
 
     public void EnableCut(Material c, CutContext context)

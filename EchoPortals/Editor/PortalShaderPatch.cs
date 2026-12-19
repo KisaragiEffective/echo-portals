@@ -503,6 +503,8 @@ public static class PortalCutGuard
         bool tagged = PortalPoiyomi.Tagged(m);
         if (tagged || PortalShaders.Poiyomi.Recognizes(m) || PortalPoiyomi.LegacyCut(m))
         {
+            // a Poiyomi extra Thry can't lock (Fake Shadow, StencilInvis, ...) is left uncut on purpose, as in 0.2.4
+            if (!tagged && !PortalPoiyomi.LegacyCut(m) && !PortalPoiyomi.Lockable(m)) return null;
             var sh = m.shader;
             if (sh && sh.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal) && m.HasProperty(PortalShaderPatch.CopyProp)) return null;
             return $"'{m.name}' <{(sh ? sh.name : "no shader")}> isn't on Echo's patched Poiyomi shader" +

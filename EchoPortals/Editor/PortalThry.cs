@@ -35,6 +35,21 @@ public static class PortalThry
         return (suffix, duplicated);
     }
 
+    // can Thry lock this shader? (it locks only shaders with its optimizer property: Poiyomi's Extras such as Fake Shadow,
+    // StencilInvis or MasterScanner have none, so Echo can't cut them and leaves them as they are)
+    public static bool CanLock(Shader s)
+    {
+        if (!s) return false;
+        var t = FindOptimizer();
+        var check = t?.GetMethod("IsShaderUsingThryOptimizer", BindingFlags.Public | BindingFlags.Static, null, new[] { typeof(Shader) }, null);
+        if (check != null && check.ReturnType == typeof(bool))
+        {
+            try { return (bool)check.Invoke(null, new object[] { s }); }
+            catch (TargetInvocationException) { }
+        }
+        return s.FindPropertyIndex("_ShaderOptimizerEnabled") >= 0;
+    }
+
     public static bool Lock(Material m)
     {
         const string name = "LockMaterials";
