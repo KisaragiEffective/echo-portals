@@ -559,15 +559,27 @@ public static class PortalLegacy
         $"'{legacy.name}' is an SPS plug material from Echo Portals 0.2.4 or older, and the build can't upgrade it without losing SPS ({why}). " +
         "Select the avatar, use Tools > Echo Portals > Upgrade materials (edit mode), then build again.");
 
+    // VRCFury's SPS patcher: a class named SpsPatcher in a VF.* namespace (VF.Builder.Haptics up to about 1.1437,
+    // VF.Builder.Haptics.Patcher from 1.1544), Patch(Material, bool keepImports[, bool hasBlendshapes]) (two arguments in 1.1288)
+    public static System.Reflection.MethodInfo FindSpsPatch(IEnumerable<System.Reflection.Assembly> assemblies)
+    {
+        var types = new List<Type>();
+        foreach (var a in assemblies)
+        {
+            if (!a.GetName().Name.StartsWith("VRCFury", StringComparison.OrdinalIgnoreCase)) continue;
+            Type[] all;
+            try { all = a.GetTypes(); } catch (System.Reflection.ReflectionTypeLoadException e) { all = e.Types; }
+            types.AddRange(all.Where(t => t != null && t.Name == "SpsPatcher" && (t.Namespace ?? "").StartsWith("VF.", StringComparison.Ordinal)));
+        }
+        return types.SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Where(m => m.Name == "Patch"))
+            .Where(m => { var ps = m.GetParameters(); return (ps.Length == 2 || ps.Length == 3) && ps[0].ParameterType.FullName == typeof(Material).FullName && ps.Skip(1).All(p => p.ParameterType == typeof(bool)); })
+            .OrderByDescending(m => m.GetParameters().Length).FirstOrDefault();
+    }
+
     static void RepatchSps(Material up, Material legacy)
     {
-        // VRCFury's patcher: Haptics.SpsPatcher (1.1437 era) or Haptics.Patcher (newer); Patch(Material, keepImports[, blendshapes])
-        var patch = new[] { "VF.Builder.Haptics.SpsPatcher", "VF.Builder.Haptics.Patcher" }
-            .SelectMany(n => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(n, false)).Where(t => t != null))
-            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Where(m => m.Name == "Patch"))
-            .Where(m => { var ps = m.GetParameters(); return (ps.Length == 2 || ps.Length == 3) && ps[0].ParameterType == typeof(Material) && ps.Skip(1).All(p => p.ParameterType == typeof(bool)); })
-            .OrderByDescending(m => m.GetParameters().Length).FirstOrDefault();
-        if (patch == null) throw SpsStop(legacy, "VRCFury's SPS patcher (Haptics SpsPatcher/Patcher.Patch) wasn't found in this VRCFury version");
+        var patch = FindSpsPatch(AppDomain.CurrentDomain.GetAssemblies());
+        if (patch == null) throw SpsStop(legacy, "VRCFury's SPS patcher (SpsPatcher.Patch) wasn't found in this VRCFury version");
         bool blendshapes = legacy.HasProperty("_SPS_BlendshapeCount") && legacy.GetFloat("_SPS_BlendshapeCount") > 0;
         try
         {
