@@ -69,8 +69,13 @@ public static class PortalShaderPatch
 
     static readonly Regex ProgramRx = new Regex(@"(?ms)^([ \t]*)(CGPROGRAM|HLSLPROGRAM)[ \t]*\r?\n(.*?)^[ \t]*(ENDCG|ENDHLSL)\b");
     static readonly Regex FragPragma = new Regex(@"(?m)^[ \t]*#pragma[ \t]+fragment[ \t]+frag\b");
-    // the fragment entry; the outline's signature spans #ifdef / out SV_Coverage lines
-    static readonly Regex FragEntry = new Regex(@"float4 frag\(VertexOut i\b.*?\)\s*:\s*SV_Target\s*\{", RegexOptions.Singleline);
+    // the fragment entry; the outline's signature spans #ifdef / out SV_Coverage lines. The return type varies (Pro 11's
+    // Early Z pass returns POI_DEPTH_FRAG_OUT); the input is VertexOut, or the geometry output of the Lil Fur shell passes
+    static readonly Regex FragEntry = new Regex(@"\b\w+[ \t]+frag[ \t]*\(\s*(VertexOut|PoiGeoToFragLilFur)\s+i\b.*?\)\s*:\s*SV_Target\s*(?:/\*.*?\*/\s*)?\{", RegexOptions.Singleline);
+    // the position the cut tests, in the body's object space (= its portal frame): VertexOut carries it; a fur shell has
+    // only its world position, which the object's inverse transform turns into the same space (a skinned mesh's object
+    // space is its root bone's position and rotation)
+    static string CutPosition(string input) => input == "VertexOut" ? "i.localPos.xyz" : "mul(unity_WorldToObject, float4(i.worldPos.xyz, 1)).xyz";
     static readonly Regex FinalReturn = new Regex(@"(?m)^([ \t]*)(return float4\(poiFragData\.finalColor, poiFragData\.alpha\))");
     static readonly Regex PropertiesRx = new Regex(@"(?m)^([ \t]*Properties[ \t]*(\r?\n[ \t]*)?\{[ \t]*\r?)$");
 
@@ -92,6 +97,8 @@ public static class PortalShaderPatch
 
     static string RestProgram(string body)
     {
+        // tessellated programs reuse TEXCOORD4 and fur shells have no VertexOut in the fragment: no rest pose there
+        if (body.Contains("#define POI_TESSELLATED") || FragEntry.Match(body).Groups[1].Value != "VertexOut") return null;
         if (FragLocal.Matches(body).Count != 1 || VertLocal.Matches(body).Count != 1 || AppData.Matches(body).Count != 1 || VertexOutRx.Matches(body).Count != 1) return null;
         var vo = VertexOutRx.Match(body);
         var used = new HashSet<int>(Regex.Matches(vo.Groups[1].Value, @"TEXCOORD(\d+)|_COORDS\(\s*(\d+)\s*\)").Cast<Match>()
@@ -105,6 +112,139 @@ public static class PortalShaderPatch
         return body;
     }
     public const string RestMarker = "// EchoPortals rest";
+
+    // Does this locked shader use the body's local position beyond setting it (a local dissolve, emission scroll, a texture
+    // on local UVs, ...)? Only then is the rest pose worth a mesh copy. Poiyomi always fills its local-UV slot
+    // (poiMesh.uv[n] = calculatelocalUV(...)); that counts only if uv[n] is read, directly or through a function that
+    // takes the UV index as an argument (Thry passes the locked index as a literal).
+    public static bool ReadsLocal(string src) => LocalUse(src) != null;
+
+    // the first live use of local space (for the log), or null
+    public static string LocalUse(string src)
+    {
+        src = LiveCode(src);
+        foreach (var line in src.Split('\n'))
+        {
+            if (line.IndexOf("poiMesh.localPos", StringComparison.Ordinal) < 0) continue;
+            if (Regex.IsMatch(line, @"^\s*poiMesh\.localPos\s*=[^=]") || Regex.IsMatch(line, @"^\s*localUVs\[\d+\]\s*=\s*poiMesh\.localPos\.[xyz]\s*;")) continue;
+            return line.Trim();
+        }
+        var headers = Regex.Matches(src, @"\b([A-Za-z_]\w*)\s*\(([^;{}()]*)\)\s*\{").Cast<Match>().ToList();
+        string FunctionAt(int pos) => headers.LastOrDefault(h => h.Index < pos)?.Groups[1].Value;
+        var byIndex = Regex.Matches(src, @"poiMesh\.uv\[\s*([A-Za-z_]\w*)\s*\]").Cast<Match>().Select(x => FunctionAt(x.Index)).Where(f => f != null).Distinct().ToList();
+        foreach (var l in Regex.Matches(src, @"poiMesh\.uv\[(\d+)\]\s*=\s*calculatelocalUV\s*\(").Cast<Match>().Select(x => x.Groups[1].Value).Distinct())
+        {
+            var direct = Regex.Match(src, $@"poiMesh\.uv\[\s*{l}(\.0+)?\s*\](?!\s*=[^=])");
+            if (direct.Success) return "local UVs: " + src.Substring(Math.Max(0, direct.Index - 80), Math.Min(160, src.Length - Math.Max(0, direct.Index - 80))).Trim();
+            foreach (var f in byIndex)
+                foreach (Match call in Regex.Matches(src, $@"\b{Regex.Escape(f)}\s*\("))
+                    if (Arguments(src, call.Index + call.Length).Any(a => Regex.IsMatch(a, $@"^{l}(\.0+)?$"))) return $"local UVs through {f}(...)";
+        }
+        return null;
+    }
+
+    // A locked shader keeps the code of features that are off: Thry turns their switches into constants
+    // ("if (0.0 >= 0.5)", "switch(2.0)") and leaves #ifdef blocks of keywords that nothing defines. Drop what can never
+    // run, roughly (anything unclear is kept), so only live code counts as a use of local space.
+    static string LiveCode(string src)
+    {
+        // #ifdef / #ifndef on names nothing defines (no #define, no keyword pragma)
+        var defined = new HashSet<string>(Regex.Matches(src, @"(?m)^[ \t]*#define[ \t]+(\w+)").Cast<Match>().Select(x => x.Groups[1].Value));
+        foreach (Match p in Regex.Matches(src, @"(?m)^[ \t]*#pragma[ \t]+(?:multi_compile|shader_feature)\w*[ \t]+(.*)$"))
+            foreach (var w in Regex.Split(p.Groups[1].Value.Trim(), @"\s+")) defined.Add(w);
+        var sb = new System.Text.StringBuilder(src.Length);
+        var stack = new List<int>();   // per #if level: 0 = never runs, 1 = always runs, 2 = can't tell
+        foreach (var raw in src.Split('\n'))
+        {
+            var t = raw.TrimStart();
+            Match d;
+            if ((d = Regex.Match(t, @"^#ifdef\s+(\w+)")).Success) stack.Add(defined.Contains(d.Groups[1].Value) ? 2 : 0);
+            else if ((d = Regex.Match(t, @"^#ifndef\s+(\w+)")).Success) stack.Add(defined.Contains(d.Groups[1].Value) ? 2 : 1);
+            else if (t.StartsWith("#if", StringComparison.Ordinal)) stack.Add(2);
+            else if (t.StartsWith("#elif", StringComparison.Ordinal)) { if (stack.Count > 0) stack[stack.Count - 1] = stack[stack.Count - 1] == 1 ? 0 : 2; }
+            else if (t.StartsWith("#else", StringComparison.Ordinal)) { if (stack.Count > 0) stack[stack.Count - 1] = stack[stack.Count - 1] == 0 ? 1 : stack[stack.Count - 1] == 1 ? 0 : 2; }
+            else if (t.StartsWith("#endif", StringComparison.Ordinal)) { if (stack.Count > 0) stack.RemoveAt(stack.Count - 1); }
+            else if (!stack.Contains(0)) sb.Append(raw).Append('\n');
+        }
+        var s = sb.ToString();
+        // if (constant comparison) that is false: drop its statement or block
+        var ifRx = new Regex(@"\bif\s*\(\s*(-?\d+(?:\.\d+)?)\s*(?:(>=|<=|==|!=|>|<)\s*(-?\d+(?:\.\d+)?)\s*)?\)");
+        for (int from = 0; ;)
+        {
+            var m = ifRx.Match(s, from);
+            if (!m.Success) break;
+            double a = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            bool truth = !m.Groups[2].Success ? a != 0 : Compare(a, m.Groups[2].Value, double.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture));
+            if (truth) { from = m.Index + m.Length; continue; }
+            int end = StatementEnd(s, m.Index + m.Length);
+            s = s.Remove(m.Index, end - m.Index);
+            from = m.Index;
+        }
+        // switch (constant): keep the matching case (or default)
+        var swRx = new Regex(@"\bswitch\s*\(\s*(-?\d+)(?:\.0+)?\s*\)\s*\{");
+        for (int from = 0; ;)
+        {
+            var m = swRx.Match(s, from);
+            if (!m.Success) break;
+            int close = Matching(s, m.Index + m.Length - 1);
+            if (close < 0) { from = m.Index + m.Length; continue; }
+            var body = s.Substring(m.Index + m.Length, close - m.Index - m.Length);
+            var labels = Regex.Matches(body, @"(?m)^\s*(?:case\s+(-?\d+)\s*:|default\s*:)").Cast<Match>().ToList();
+            Match pick = labels.FirstOrDefault(l => l.Groups[1].Success && l.Groups[1].Value == m.Groups[1].Value) ?? labels.FirstOrDefault(l => !l.Groups[1].Success);
+            string kept = "";
+            if (pick != null)
+            {
+                int i = labels.IndexOf(pick);
+                int stop = i + 1 < labels.Count ? labels[i + 1].Index : body.Length;
+                kept = body.Substring(pick.Index + pick.Length, stop - pick.Index - pick.Length);
+            }
+            s = s.Substring(0, m.Index) + "{" + kept + "}" + s.Substring(close + 1);
+            from = m.Index + 1;
+        }
+        return s;
+    }
+
+    static bool Compare(double a, string op, double b) =>
+        op == ">=" ? a >= b : op == "<=" ? a <= b : op == ">" ? a > b : op == "<" ? a < b : op == "==" ? a == b : a != b;
+
+    // the end of the statement or {block} that starts at or after i
+    static int StatementEnd(string s, int i)
+    {
+        while (i < s.Length && char.IsWhiteSpace(s[i])) i++;
+        if (i < s.Length && s[i] == '{') { int c = Matching(s, i); return c < 0 ? i : c + 1; }
+        int depth = 0;
+        for (; i < s.Length; i++)
+        {
+            if (s[i] == '(') depth++; else if (s[i] == ')') depth--;
+            else if (s[i] == ';' && depth <= 0) return i + 1;
+        }
+        return s.Length;
+    }
+
+    // the index of the '}' that closes the '{' at open, or -1
+    static int Matching(string s, int open)
+    {
+        int depth = 0;
+        for (int i = open; i < s.Length; i++)
+        {
+            if (s[i] == '{') depth++;
+            else if (s[i] == '}' && --depth == 0) return i;
+        }
+        return -1;
+    }
+
+    // the top-level, comma-separated arguments of a call whose '(' ends just before start
+    static IEnumerable<string> Arguments(string s, int start)
+    {
+        int depth = 0, from = start;
+        for (int i = start; i < s.Length && i < start + 4000; i++)
+        {
+            char c = s[i];
+            if (c == '(' || c == '[') depth++;
+            else if ((c == ')' || c == ']') && depth > 0) depth--;
+            else if (c == ')' || (c == ',' && depth == 0)) { yield return s.Substring(from, i - from).Trim(); from = i + 1; if (c == ')') yield break; }
+        }
+    }
 
     public static string PatchSource(string src, bool rest, out int sites, out bool restApplied)
     {
@@ -124,10 +264,10 @@ public static class PortalShaderPatch
             programs++;
             int entries = FragEntry.Matches(body).Count;
             if (pragmas != 1 || entries != 1)
-                throw new Exception($"Echo Portals doesn't recognise this Poiyomi version: program {programs} has {pragmas} fragment pragma(s) and {entries} frag(VertexOut i) entr{(entries == 1 ? "y" : "ies")}");
+                throw new Exception($"Echo Portals doesn't recognise this Poiyomi version: program {programs} has {pragmas} fragment pragma(s) and {entries} frag(VertexOut / PoiGeoToFragLilFur i) entr{(entries == 1 ? "y" : "ies")}");
             var ind = mm.Groups[1].Value + "\t";
             if (rest && FragLocal.IsMatch(body)) body = RestProgram(body);
-            body = FragEntry.Replace(body, f => f.Value + "\n" + ind + "\tfloat echoPortalEdge = EchoPortalClip(i.localPos.xyz); " + CutMarker, 1);
+            body = FragEntry.Replace(body, f => f.Value + "\n" + ind + $"\tfloat echoPortalEdge = EchoPortalClip({CutPosition(f.Groups[1].Value)}); " + CutMarker, 1);
             n++;
             body = FinalReturn.Replace(body, r =>
             {
@@ -194,27 +334,31 @@ public static class PortalShaderPatch
     // null (and error) if the patched shader doesn't compile
     static Shader Patched(Material m, Shader shader, string srcPath, string src, bool rest, out bool restApplied, out string error)
     {
-        error = null; restApplied = false;
-        var key = Hash($"{CutVersion}|{EdgeGlow}|{srcPath}|{Hash(src)}|{(rest ? "rest" : "")}");
-        if (patchedShaders.TryGetValue(key, out var cached) && cached) { restApplied = rest && restKeys.Contains(key); return cached; }
+        error = null;
+        // the key is the generated text itself, so any change to the patch (constants, glow, rest edits) is a new file
+        var text = PatchSource(src, rest, out int sites, out restApplied);
+        var key = Hash($"{CutVersion}|{text}");
+        if (patchedShaders.TryGetValue(key, out var cached) && cached) return cached;
+        if (failedKeys.TryGetValue(key, out error)) return null;
         var name = "Hidden/Locked/PortalPatched/" + key;
         var outPath = System.IO.Path.GetDirectoryName(srcPath).Replace('\\', '/') + "/EchoPortals " + key + ".shader";
-        var text = PatchSource(src, rest, out int sites, out restApplied);
         var have = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
+        bool written = false;
         if (!have || ShaderUtil.ShaderHasError(have))
         {
             text = Regex.Replace(text, @"^(\s*Shader\s+)""[^""]*""", $"$1\"{name}\"", RegexOptions.None, TimeSpan.FromSeconds(5));
             System.IO.File.WriteAllText(outPath, text);
             AssetDatabase.ImportAsset(outPath, ImportAssetOptions.ForceSynchronousImport);
             have = AssetDatabase.LoadAssetAtPath<Shader>(outPath);
-            if (!have) { error = $"patched shader didn't import: {outPath}"; return null; }
-            if (!Compiles(have, m)) { error = $"patched shader has errors: {outPath} ({sites} fragment programs): {FirstError(have)}"; return null; }
-            Debug.Log($"[Portal] patched {shader.name} -> {name} ({sites} fragment programs{(restApplied ? ", rest pose" : "")})");
+            if (!have) { failedKeys[key] = error = $"patched shader didn't import: {outPath}"; return null; }
+            written = true;
         }
-        if (restApplied) restKeys.Add(key);
+        // a file from an earlier session is compiled too before it is used: one that failed then never ships
+        if (!Compiles(have, m)) { failedKeys[key] = error = $"patched shader has errors: {outPath} ({sites} fragment programs): {FirstError(have)}"; return null; }
+        if (written) Debug.Log($"[Portal] patched {shader.name} -> {name} ({sites} fragment programs{(restApplied ? ", rest pose" : "")})");
         return patchedShaders[key] = have;
     }
-    static readonly HashSet<string> restKeys = new HashSet<string>();
+    static readonly Dictionary<string, string> failedKeys = new Dictionary<string, string>();
 
     // compile every pass for the material's keywords now (import alone compiles nothing), then ask for errors
     static bool Compiles(Shader s, Material like)
@@ -248,8 +392,21 @@ public static class PortalShaderPatch
     }
 
     // swap every portal material on the avatar (renderers + material-swap animations) for its patched build copy
+    // the Poiyomi clip must stay the lilToon one (both are generated from the same constants): checked once per session
+    static bool parityChecked;
+    static void AssertClipParity()
+    {
+        if (parityChecked) return;
+        var block = AssetDatabase.FindAssets("lilCustomShaderInsert").Select(AssetDatabase.GUIDToAssetPath)
+            .FirstOrDefault(p => p.EndsWith(".lilblock", StringComparison.Ordinal) && (p.Contains("/EchoPortals/") || p.Contains("com.nexrush.echo-portals")));
+        if (block != null && !ClipParity(System.IO.File.ReadAllText(block), out var detail))
+            throw new Exception($"Echo Portals' Poiyomi and lilToon cuts differ ({block}: {detail}). Reimport or update Echo Portals.");
+        parityChecked = true;
+    }
+
     public static string Apply(GameObject avatar)
     {
+        AssertClipParity();
         buildCopies.Clear();
         int slots = 0, keys = 0;
         foreach (var r in avatar.GetComponentsInChildren<Renderer>(true))
@@ -325,6 +482,65 @@ public static class PortalShaderPatch
     }
 }
 
+// After the shader patch: every Poiyomi and lilToon material on a portal body (resting slots and menu swaps) must carry the
+// cut, or the build stops (a part that would show uncut on both sides of the portal). Other shaders are left as before.
+public static class PortalCutGuard
+{
+    public static string Uncut(Material m)
+    {
+        if (!m) return null;
+        bool tagged = PortalPoiyomi.Tagged(m);
+        if (tagged || PortalShaders.Poiyomi.Recognizes(m) || PortalPoiyomi.LegacyCut(m))
+        {
+            var sh = m.shader;
+            if (sh && sh.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal) && m.HasProperty(PortalShaderPatch.CopyProp)) return null;
+            return $"'{m.name}' <{(sh ? sh.name : "no shader")}> isn't on Echo's patched Poiyomi shader" +
+                   (sh && sh.name.Contains("SPSPatched/") && !sh.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)
+                       ? " (an SPS patch on an unlocked shader, e.g. by an optimizer's lockdown: Echo can only cut Thry-locked Poiyomi)" : "");
+        }
+        if (PortalShaders.LilToon.Recognizes(m) && PortalShaders.Cut(m) == null) return $"'{m.name}' <{m.shader.name}> has no lilToon portal cut";
+        return null;
+    }
+
+    public static void Check(GameObject avatar)
+    {
+        var root = avatar.transform;
+        var rig = root.Find(PortalBuilder.RigName);
+        if (!rig) return;
+        var bad = new List<string>();
+        var bodies = new HashSet<string>();
+        foreach (var s in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        {
+            if (!s.rootBone || (s.rootBone.name != "FrameA" && s.rootBone.name != "FrameB") || !s.rootBone.IsChildOf(rig)) continue;
+            var path = AnimationUtility.CalculateTransformPath(s.transform, root);
+            bodies.Add(path);
+            var mats = s.sharedMaterials;
+            for (int i = 0; i < mats.Length; i++) if (Uncut(mats[i]) is string w) bad.Add($"{path} slot {i}: {w}");
+        }
+        var d = avatar.GetComponent<VRCAvatarDescriptor>();
+        if (d)
+            foreach (var clip in PortalBuildClips.Clips(d))
+                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => bodies.Contains(b.path) && b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
+                    foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b))
+                        if (k.value is Material m && Uncut(m) is string w) bad.Add($"{b.path} {b.propertyName.Replace("m_Materials.Array.data", "slot ")} in clip '{clip.name}': {w}");
+        if (bad.Count > 0)
+            throw new Exception($"{bad.Distinct().Count()} portal part material(s) reached the end of the build without the portal cut. " +
+                "Another tool may have replaced them after Echo's shader step. " + string.Join("; ", bad.Distinct().Take(6)) + (bad.Distinct().Count() > 6 ? " (+more)" : ""));
+    }
+}
+
+public sealed class PortalCutGuardBuild : IVRCSDKPreprocessAvatarCallback
+{
+    public int callbackOrder => 99860;   // right after the shader patch (99850)
+
+    public bool OnPreprocessAvatar(GameObject avatar)
+    {
+        if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        try { PortalCutGuard.Check(avatar); Debug.Log("[Portal] cut guard: every Poiyomi and lilToon portal part is cut"); return true; }
+        catch (Exception e) { PortalLog.Failed("cut guard", e); return false; }
+    }
+}
+
 public sealed class PortalShaderPatchBuild : IVRCSDKPreprocessAvatarCallback
 {
     public int callbackOrder => 99850;   // after Thry's lock-on-upload (100), VRCFury and NDMF; before the bounds step (99900)
@@ -376,9 +592,42 @@ public static class PortalRestPose
         finally { UnityEngine.Object.DestroyImmediate(tmp); }
     }
 
+    // bodies the rest pose had to skip although a material on them reads local space (logged as a warning)
+    static readonly List<string> warnings = new List<string>();
+    public static IReadOnlyList<string> Warnings => warnings;
+    static void Warn(string s) { if (!warnings.Contains(s)) warnings.Add(s); Note(s); }
+
+    // does this material's locked shader use local space beyond setting it? (only then a body needs the rest pose)
+    static readonly Dictionary<string, bool> readsByShader = new Dictionary<string, bool>();
+    static bool ReadsLocal(Material m)
+    {
+        var src = PortalPoiyomi.LockedSource(m);
+        if (src.shader.name.Contains("SPSPatched/")) return false;   // SPS keeps frame space (PortalShaderPatch.PatchedShader)
+        var path = AssetDatabase.GetAssetPath(src.shader);
+        if (string.IsNullOrEmpty(path)) return false;
+        if (!readsByShader.TryGetValue(path, out var reads)) readsByShader[path] = reads = PortalShaderPatch.ReadsLocal(System.IO.File.ReadAllText(path));
+        return reads;
+    }
+
+    // a mesh file name of this build: never one this build already wrote, nor one a renderer outside this body still
+    // shows (two wearers on one path, or two avatars of one name in a play session); the file is replaced, not
+    // overwritten, because a mesh asset loaded in the editor keeps drawing its old vertex data when overwritten in place
+    static readonly HashSet<string> written = new HashSet<string>();
+    static string FreeFile(string stem, ICollection<SkinnedMeshRenderer> mine)
+    {
+        for (int i = 0; ; i++)
+        {
+            var file = $"{Folder}/{stem} {i}.asset";
+            if (written.Contains(file)) continue;
+            var old = AssetDatabase.LoadAssetAtPath<Mesh>(file);
+            if (old && Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>().Any(r => r.sharedMesh == old && !EditorUtility.IsPersistent(r) && !mine.Contains(r))) continue;
+            return file;
+        }
+    }
+
     public static string Apply(GameObject avatar)
     {
-        owner = avatar; restOk.Clear(); notes.Clear();
+        owner = avatar; restOk.Clear(); notes.Clear(); warnings.Clear(); written.Clear(); readsByShader.Clear();
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         if (!rig) return "no rig";
@@ -389,21 +638,38 @@ public static class PortalRestPose
         var wearers = bodies.Where(s => !s.transform.IsChildOf(rig) && s.rootBone.name == "FrameA").ToList();
         var copiesOf = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearers, root);
         var recorded = PortalLegacy.RecordedRootBones(avatar);
-        var anim = avatar.GetComponent<Animator>();
-        var hips = anim && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+        // every Poiyomi material a body can wear: its slots, and what the menus swap onto it
+        var on = new Dictionary<Material, List<Renderer>>();
+        var wears = bodies.ToDictionary(r => (Renderer)r, r => new List<Material>());
+        void Add(Material m, Renderer r) { if (!Poi(m)) return; if (!on.TryGetValue(m, out var l)) on[m] = l = new List<Renderer>(); l.Add(r); wears[r].Add(m); }
+        foreach (var r in bodies) foreach (var m in r.sharedMaterials) Add(m, r);
+        var d = avatar.GetComponent<VRCAvatarDescriptor>();
+        if (d)
+            foreach (var clip in PortalBuildClips.Clips(d))
+                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
+                {
+                    var t = root.Find(b.path); var r = t ? t.GetComponent<SkinnedMeshRenderer>() : null;
+                    if (!r || !wears.ContainsKey(r)) continue;
+                    foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m) Add(m, r);
+                }
+        bool Reads(Material m) { try { return ReadsLocal(m); } catch (Exception e) { Note($"{m.name}: {e.Message}"); return false; } }
+        var readers = new HashSet<Material>(on.Keys.Where(Reads));
         var baked = new HashSet<Renderer>();
-        int meshes = 0;
+        int meshes = 0; long bytes = 0, sourceBytes = 0;
+        var files = new List<string>();
         foreach (var w in wearers)
         {
             var all = new List<SkinnedMeshRenderer> { w };
             if (copiesOf.TryGetValue(w, out var cs)) all.AddRange(cs);
-            if (!all.Any(r => r.sharedMaterials.Any(Poi)) || !w.sharedMesh) continue;
+            // only bodies whose materials use local space get a mesh copy
+            if (!all.Any(r => wears.TryGetValue(r, out var ms) && ms.Any(readers.Contains)) || !w.sharedMesh) continue;
             var path = P(w.transform);
             var mesh = w.sharedMesh;
             if (mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord4)) { Note($"{path}: its mesh already uses UV4"); continue; }
             if (Application.isPlaying && !mesh.isReadable) { Note($"{path}: mesh without Read/Write (play mode only; uploads bake it)"); continue; }
-            var space = recorded.TryGetValue(path, out var rb) && root.Find(rb) is Transform t ? t : hips;
-            if (!space) { Note($"{path}: no original root bone"); continue; }
+            if (!recorded.TryGetValue(path, out var rb)) { Warn($"{path}: the install record has no original root bone for it (renamed avatar?)"); continue; }
+            var space = root.Find(rb);
+            if (!space) { Warn($"{path}: its original root bone {rb} is gone (an optimizer merged or removed it?)"); continue; }
             var rest = RestPositions(w, space);
             var made = new Dictionary<Mesh, Mesh>();
             foreach (var r in all.Where(r => r.sharedMesh))
@@ -415,35 +681,29 @@ public static class PortalRestPose
                     b = UnityEngine.Object.Instantiate(m); b.name = m.name;
                     b.SetUVs(4, rest);
                     PortalPaths.Ensure(Folder);
-                    // a fresh asset each build: a mesh asset already loaded in the editor keeps drawing its old vertex
-                    // data when it is overwritten in place (CopySerialized), so the last build's file is replaced
-                    var file = $"{Folder}/{Safe(avatar.name.Replace("(Clone)", "").Trim())} {Safe(path)} {made.Count}.asset";
+                    var file = FreeFile($"{Safe(avatar.name.Replace("(Clone)", "").Trim())} {Safe(path)}", all);
                     if (AssetDatabase.LoadAssetAtPath<Mesh>(file)) AssetDatabase.DeleteAsset(file);
                     AssetDatabase.CreateAsset(b, file);
+                    written.Add(file); files.Add(file);
+                    // keep the source's Read/Write setting (uploads only: play-mode steps after this one read the mesh)
+                    if (!m.isReadable && !Application.isPlaying)
+                        using (var so = new SerializedObject(b)) { var p = so.FindProperty("m_IsReadable"); if (p != null) { p.boolValue = false; so.ApplyModifiedPropertiesWithoutUndo(); } }
+                    var srcFile = AssetDatabase.GetAssetPath(m);
+                    if (!string.IsNullOrEmpty(srcFile) && System.IO.File.Exists(srcFile)) sourceBytes += new System.IO.FileInfo(srcFile).Length;
                     made[m] = b; meshes++;
                 }
                 r.sharedMesh = b;
                 baked.Add(r);
             }
         }
-        // a material gets the rest variant only if every body that can wear it (now or by a menu swap) has the channel
-        var on = new Dictionary<Material, List<Renderer>>();
-        void Add(Material m, Renderer r) { if (!Poi(m)) return; if (!on.TryGetValue(m, out var l)) on[m] = l = new List<Renderer>(); l.Add(r); }
-        foreach (var r in bodies) foreach (var m in r.sharedMaterials) Add(m, r);
-        var d = avatar.GetComponent<VRCAvatarDescriptor>();
-        if (d)
-            foreach (var clip in PortalBuildClips.Clips(d))
-                foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
-                {
-                    var t = root.Find(b.path); var r = t ? t.GetComponent<SkinnedMeshRenderer>() : null;
-                    if (!r || !bodies.Contains(r)) continue;
-                    foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m) Add(m, r);
-                }
-        foreach (var kv in on) if (kv.Value.All(baked.Contains)) restOk.Add(kv.Key);
-        var left = on.Keys.Where(m => !restOk.Contains(m)).Select(m => m.name).Distinct().ToList();
+        // a material gets the rest variant only if it reads local space and every body that can wear it has the channel
+        foreach (var kv in on) if (readers.Contains(kv.Key) && kv.Value.All(baked.Contains)) restOk.Add(kv.Key);
+        var left = on.Keys.Where(m => readers.Contains(m) && !restOk.Contains(m)).Select(m => m.name).Distinct().ToList();
         if (left.Count > 0) Note($"not every body wearing {string.Join(", ", left.Take(6))}{(left.Count > 6 ? $" (+{left.Count - 6})" : "")} has the rest pose");
         AssetDatabase.SaveAssets();
-        return $"[Portal] rest pose: {baked.Count} portal bodies on {meshes} baked meshes (UV4), {restOk.Count} Poiyomi materials read it" +
+        foreach (var f in files) if (System.IO.File.Exists(f)) bytes += new System.IO.FileInfo(f).Length;
+        return $"[Portal] rest pose: {baked.Count} portal bodies on {meshes} baked meshes (UV4, {bytes / 1048576.0:F1} MB written; their source files {sourceBytes / 1048576.0:F1} MB), " +
+               $"{restOk.Count} Poiyomi materials read it ({readers.Count} of {on.Count} use local space)" +
                (notes.Count > 0 ? "; local-space features follow the portal frame for: " + string.Join("; ", notes) : "");
     }
 }
@@ -455,7 +715,14 @@ public sealed class PortalRestPoseBuild : IVRCSDKPreprocessAvatarCallback
     public bool OnPreprocessAvatar(GameObject avatar)
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
-        try { Debug.Log(PortalRestPose.Apply(avatar)); return true; }
+        PortalPoiyomi.BeginBuild();
+        try
+        {
+            var line = PortalRestPose.Apply(avatar);
+            if (PortalRestPose.Warnings.Count > 0) Debug.LogWarning("[Portal] WARNING rest pose skipped for: " + string.Join("; ", PortalRestPose.Warnings));
+            Debug.Log(line);
+            return true;
+        }
         catch (Exception e)
         {
             // the rest pose is a nicety: never stop a build for it (the cut doesn't use it)
