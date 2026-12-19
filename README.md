@@ -198,7 +198,9 @@ orange exits, the clone or full portaling again). An SPS plug material from 0.2.
 when Echo can call your VRCFury version's SPS patcher (tested with VRCFury 1.1437); otherwise the build stops and asks you
 to run **Upgrade materials** first. After **Upgrade materials** there is no way back to 0.2.4 short of removing Echo
 Portals and installing 0.2.4 again. Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
-uncut, as in 0.2.4: you keep them, the copy shows nothing there.
+uncut, as in 0.2.4: you keep them, the copy shows nothing there (the build log and the check name them). A Poiyomi body
+that Thry can't lock but that 0.2.4 cut with its Dissolve (for example Poiyomi 7.3 Patreon shaders) stops the install and
+the build ("Thry can't lock ..."): switch it to Poiyomi Toon 8 or newer, or Pro.
 
 ## About lilToon
 
