@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 
@@ -288,7 +289,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 // Installs up to 0.2.4 made the Poiyomi cut out of Poiyomi's own Dissolve: Echo's copies of your materials had their
 // Dissolve, render mode (opaque -> cutout) and queue changed, and the avatar's own Dissolve was gone on the portal parts.
 // 0.2.5 cuts with its own code, so those copies get these values back from your original materials (which Echo never
-// changed). Upgrade the install before other builders record defaults. Step 90 handles remaining legacy materials.
+// changed). Upgrade the install before other builders record defaults. Use build copies for remaining legacy materials.
 public static class PortalLegacy
 {
     [Serializable] class Skin { public string path; public string[] mats; public string rootBone; }
@@ -309,6 +310,7 @@ public static class PortalLegacy
     {
         public readonly Dictionary<string, Record> records = new Dictionary<string, Record>();
         public readonly Dictionary<Material, Material> slots = new Dictionary<Material, Material>();   // copy on a recorded slot -> that slot's original
+        public readonly HashSet<string> worn = new HashSet<string>();   // also when the recorded original is gone
         string[] allMats;
         public string[] AllMaterialGuids => allMats ?? (allMats = AssetDatabase.FindAssets("t:Material"));
     }
@@ -349,7 +351,11 @@ public static class PortalLegacy
             if (!r || s.mats == null) continue;
             var now = r.sharedMaterials;
             for (int i = 0; i < Math.Min(now.Length, s.mats.Length); i++)
-                if (now[i] && IsLegacy(now[i]) && !l.slots.ContainsKey(now[i]) && Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[now[i]] = o;
+            {
+                if (!IsLegacy(now[i]) || l.slots.ContainsKey(now[i])) continue;
+                l.worn.Add(AssetDatabase.GetAssetPath(now[i]));
+                if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[now[i]] = o;
+            }
         }
     }
 
@@ -485,11 +491,12 @@ public static class PortalLegacy
                 if (up.HasProperty("_SphericalDissolveRadius")) up.SetFloat("_SphericalDissolveRadius", 0);
                 up.DisableKeyword("DISTORT");
             }
+            if (inPlace && (IsLegacy(up) || !PortalPoiyomi.Lockable(up)))
+                throw new Exception("can't safely restore the shader properties");
             // Unlocking before Apply During Upload can hide properties that its actions still need.
             bool hidesProperties = building && PortalPoiyomi.Locked(legacy) &&
                 Enumerable.Range(0, legacy.shader.GetPropertyCount()).Any(i => !up.HasProperty(legacy.shader.GetPropertyName(i)));
-            if (inPlace && (IsLegacy(up) || !PortalPoiyomi.Lockable(up) || hidesProperties))
-                throw new Exception("can't safely restore the shader properties");
+            if (hidesProperties) throw new RenamedProperties();
             PortalPoiyomi.SetSide(up, copy);
             return up;
         }
@@ -564,7 +571,7 @@ public static class PortalLegacy
             PortalBuildClips.Rewire(d, map);
         }
         AssetDatabase.SaveAssets();
-        return Summary(found.Count - lost.Count, lost, $" on step 90 build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")})");
+        return Summary(found.Count - lost.Count, lost, $" on build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")})");
     }
 
     // VRCFury (-10000, before this step) SPS-patched a plug material on its locked shader. Restore() unlocks it, which
@@ -603,7 +610,7 @@ public static class PortalLegacy
             if (!PortalThry.Lock(up) || !PortalPoiyomi.Locked(up)) throw SpsStop(legacy, "Thry couldn't lock the upgraded copy");
             patch.Invoke(null, patch.GetParameters().Length == 3 ? new object[] { up, false, blendshapes } : new object[] { up, false });
         }
-        catch (System.Reflection.TargetInvocationException e) { throw SpsStop(legacy, "VRCFury's SPS patcher failed: " + e.InnerException?.Message); }
+        catch (System.Reflection.TargetInvocationException) { throw SpsStop(legacy, "VRCFury's SPS patcher failed"); }
         if (!up.shader || !up.shader.name.Contains("SPSPatched/") || !up.HasProperty("_SPS_Bake")) throw SpsStop(legacy, $"the copy came out on <{(up.shader ? up.shader.name : "no shader")}>");
         // the plug's SPS values as VRCFury set them on the material it patched
         var sh = up.shader;
@@ -625,83 +632,148 @@ public static class PortalLegacy
 
     public static string UpgradeInPlace(GameObject avatar) => UpgradeInPlace(avatar, building: false);
 
+    // PortalBuilder and PortalSwaps put the same filename under Copy, never in an arbitrary subfolder.
+    static string WearerPath(string path)
+    {
+        var m = Regex.Match(path, "^(" + PortalPaths.Generated + @"/[^/]+/Mats/(Swap/)?)(?:Copy/)?([^/]+\.mat)\z");
+        if (!m.Success || (m.Groups[2].Success && !Regex.IsMatch(m.Groups[3].Value, @"^.+ (?:[0-9a-f]{6}|mem)\.mat\z"))) return null;
+        return m.Groups[1].Value + m.Groups[3].Value;
+    }
+
+    sealed class RenamedProperties : Exception { }
+    sealed class Skip : Exception { public readonly string reason; public Skip(string reason) => this.reason = reason; }
+
     // Find installs by shared assets, even on a renamed clone. Resolve both sides before changing either one.
     internal static string UpgradeInPlace(GameObject avatar, bool building)
     {
         var root = avatar.transform;
         var works = new HashSet<string>(avatar.GetComponentsInChildren<Renderer>(true).SelectMany(r => r.sharedMaterials)
-            .Where(m => m).Select(m => WorkOf(AssetDatabase.GetAssetPath(m))).Where(w => w != null));
+            .Where(m => m).Select(m => AssetDatabase.GetAssetPath(m)).Where(p => WearerPath(p) != null).Select(WorkOf));
         var files = works.Where(w => AssetDatabase.IsValidFolder(w + "/Mats"))
             .SelectMany(w => AssetDatabase.FindAssets("t:Material", new[] { w + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath))
-            .Where(p => p.EndsWith(".mat", StringComparison.OrdinalIgnoreCase) && works.Contains(WorkOf(p)))
-            .Distinct().OrderBy(p => p, StringComparer.Ordinal);
-        var l = new Lookup(); var blocked = new List<string>(); int n = 0;
-        var ready = new List<(string path, Material legacy, Material up)>();
+            .Where(p => works.Contains(WorkOf(p))).Distinct().OrderBy(p => p, StringComparer.Ordinal)
+            .GroupBy(WearerPath).Where(pair => pair.Key != null);
+        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var renamed = new List<string>();
+        var failed = new HashSet<Material>();
+        var prepared = new List<(string path, Material legacy, Material up, Material group, bool missing)>();
+        int found = 0, n = 0, errors = 0;
         var backup = $"EchoPortalsBackup-{DateTime.Now:yyyyMMdd-HHmmss-fffffff}";
         if (!Path.GetFullPath("Assets").Replace('\\', '/').Equals(Application.dataPath, StringComparison.OrdinalIgnoreCase) || Directory.Exists(backup))
             throw new IOException("Can't create a new backup in the project folder.");
         try
         {
-            foreach (var path in files)
-            try
+            foreach (var pair in files)
             {
-                var legacy = AssetDatabase.LoadMainAssetAtPath(path) as Material;
-                if (!IsLegacy(legacy)) continue;
-                for (var p = path; !string.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
-                    if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new IOException("linked file or folder");
-                var rec = RecordIn(l, WorkOf(path));
-                var id = AssetDatabase.AssetPathToGUID(path) + ":";
-                if (rec == null || rec.skins.Any(s => s.mats != null && s.mats.Any(r => r != null && r.StartsWith(id, StringComparison.Ordinal))))
-                    throw new Exception("can't verify this is an install copy");
-                if (EditorUtility.IsDirty(legacy) || !AssetDatabase.IsOpenForEdit(legacy) || new FileInfo(path).IsReadOnly)
-                    throw new Exception("read-only or has unsaved changes");
-                if (PortalPoiyomi.CantLock(legacy) is string why) throw new Exception(why);
-                if (building && WasSps(legacy)) throw new Exception("already patched for SPS");
-                var source = SourceOf(l, legacy, root, out var how);
-                if (!source || !source.shader || IsLegacy(source)) throw new Exception("can't use the original (" + how + ")");
-                ready.Add((path, legacy, Restore(legacy, source, inPlace: true, building: building)));
+                Material group = null;
+                var file = Path.GetFileName(pair.Key);
+                try
+                {
+                    var items = pair.Select(p => (path: p, legacy: AssetDatabase.LoadMainAssetAtPath(p) as Material ?? throw new Skip("couldn't load the material")))
+                        .Where(x => IsLegacy(x.legacy)).ToList();
+                    if (items.Count == 0) continue;
+                    found += items.Count;
+                    var source = SourceOf(l, items[0].legacy, root, out _);
+                    var work = WorkOf(pair.Key);
+                    if (pair.Key == work + "/Mats/" + file)
+                    {
+                        var stem = Path.GetFileNameWithoutExtension(file);
+                        bool matches = source ? Safe(source.name) == stem || Safe(source.name) == Regex.Replace(stem, @" [1-9][0-9]*\z", "")
+                                              : l.worn.Contains(pair.Key);
+                        if (!matches) throw new Skip("can't verify the install filename");
+                    }
+                    // Numbered installs and swaps can also share one original. Keep their fallback inputs together.
+                    group = source ? source : items[0].legacy;
+                    if (source ? !source.shader || IsLegacy(source) : building) throw new Skip("no usable original");
+                    var rec = RecordIn(l, work);
+                    foreach (var (path, legacy) in items)
+                    {
+                        for (var p = path; !string.IsNullOrEmpty(p); p = Path.GetDirectoryName(p))
+                            if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new Skip("linked file or folder");
+                        var id = AssetDatabase.AssetPathToGUID(path) + ":";
+                        if (rec == null || rec.skins.Any(s => s.mats != null && s.mats.Any(r => r != null && r.StartsWith(id, StringComparison.Ordinal))))
+                            throw new Skip("can't verify this is an install copy");
+                        if (EditorUtility.IsDirty(legacy) || !AssetDatabase.IsOpenForEdit(legacy) || new FileInfo(path).IsReadOnly)
+                            throw new Skip("read-only or has unsaved changes");
+                        if (PortalPoiyomi.CantLock(legacy) != null) throw new Skip("Thry can't lock this shader");
+                        if (building && WasSps(legacy)) throw new Skip("already patched for SPS");
+                        var up = Restore(legacy, source, inPlace: true, building: building);
+                        prepared.Add((path, legacy, up, group, !source));
+                    }
+                }
+                catch (Exception e)
+                {
+                    if (group) failed.Add(group);
+                    if (e is RenamedProperties) renamed.Add(file);
+                    else blocked.Add(file + " - " + ((e as Skip)?.reason ?? "couldn't prepare the material"));
+                }
             }
-            catch (Exception e) { blocked.Add(Path.GetFileName(path) + " - " + e.Message); }
 
             // Finish every backup before the first write. Preserve relative paths and never replace an older copy.
-            foreach (var (path, _, _) in ready)
+            var ready = prepared.Where(x => !failed.Contains(x.group)).ToList();
+            foreach (var (path, _, _, _, _) in ready)
             {
                 var copy = backup + "/" + path;
                 Directory.CreateDirectory(Path.GetDirectoryName(copy));
                 File.Copy(path, copy);
                 if (!File.ReadAllBytes(copy).SequenceEqual(File.ReadAllBytes(path))) throw new IOException("Backup verification failed for " + path);
             }
-            foreach (var (path, legacy, up) in ready)
-            try { SaveUpgrade(path, legacy, up, backup + "/" + path); n++; }
-            catch (Exception e) { blocked.Add(Path.GetFileName(path) + " - " + e.Message); }
+            foreach (var group in ready.GroupBy(x => x.group))
+            {
+                int attempted = 0;
+                try
+                {
+                    foreach (var (path, legacy, up, _, _) in group)
+                    {
+                        attempted++;
+                        PortalShaders.SaveCopy(up, path, legacy);
+                        AssetDatabase.SaveAssetIfDirty(legacy);
+                        var saved = File.ReadAllBytes(path);
+                        if (EditorUtility.IsDirty(legacy) || saved.Length == 0 || saved.SequenceEqual(File.ReadAllBytes(backup + "/" + path)))
+                            throw new IOException();
+                    }
+                }
+                catch
+                {
+                    foreach (var item in group.Take(attempted))
+                        if (!Rollback(item.path, item.legacy, backup + "/" + item.path)) errors++;
+                    blocked.Add(Path.GetFileName(group.First().path) + " - couldn't save the group");
+                    continue;
+                }
+                n += attempted;
+                missing.AddRange(group.Where(x => x.missing).Select(x => Path.GetFileName(x.path)));
+            }
         }
-        finally { foreach (var item in ready) UnityEngine.Object.DestroyImmediate(item.up); }
-        if (ready.Count == 0 && blocked.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
-        var report = $"[Echo Portals] Upgraded {n} install material(s) in place." + (ready.Count > 0 ? $" Backup in project folder {backup}." : "") +
-            (blocked.Count > 0 ? $" Skipped {blocked.Count}. Step 90 will try build copies. {string.Join(" | ", blocked.Take(3))}" : "");
-        if (blocked.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
+        finally { foreach (var item in prepared) UnityEngine.Object.DestroyImmediate(item.up); }
+        if (found == 0 && blocked.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
+        var report = $"[Echo Portals] Upgraded {n} install material(s) in place.";
+        if (n + errors > 0) report += $" Backup in project folder {backup}. Changes remain even if the build fails later." +
+            " Keep the locked shaders. To undo, close Unity and copy the backed-up .mat files to their matching paths, newest backup first.";
+        if (missing.Count > 0) report += " Missing originals. Turned off Dissolve and kept other settings for " + string.Join(", ", missing.Distinct()) + ".";
+        if (errors > 0) report += $" ERROR restoring {errors} material(s). See the Console for the backup files.";
+        int skipped = found - n - errors;
+        if (skipped > 0) report += $" Skipped {skipped}. Echo will try build copies later in the build.";
+        if (blocked.Count > 0) report += " " + string.Join(" | ", blocked.Take(3));
+        if (renamed.Count > 0) report += " Materials with renamed properties may still fade out (" + string.Join(", ", renamed.Distinct()) +
+            "). To fix them, select the avatar in edit mode and run Tools > Echo Portals > Upgrade materials once.";
+        if (n < found || missing.Count > 0 || blocked.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
         return report;
     }
 
-    static void SaveUpgrade(string path, Material legacy, Material up, string backup)
+    static bool Rollback(string path, Material legacy, string backup)
     {
-        var before = UnityEngine.Object.Instantiate(legacy);
         try
         {
-            before.name = legacy.name;
-            PortalShaders.SaveCopy(up, path, legacy);
-            AssetDatabase.SaveAssetIfDirty(legacy);
-            var saved = File.ReadAllBytes(path);
-            if (EditorUtility.IsDirty(legacy) || saved.Length == 0 || saved.SequenceEqual(File.ReadAllBytes(backup)))
-                throw new IOException("Unity didn't save the material");
+            try { File.Copy(backup, path, true); }
+            finally
+            {
+                EditorUtility.ClearDirty(legacy);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+            }
+            if (File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(backup))) return true;
         }
-        catch
-        {
-            try { EditorUtility.CopySerialized(before, legacy); EditorUtility.ClearDirty(legacy); }
-            finally { File.Copy(backup, path, true); }
-            throw;
-        }
-        finally { UnityEngine.Object.DestroyImmediate(before); }
+        catch { }
+        Debug.LogError($"[Echo Portals] Couldn't restore {path}. Check the material and restore it from {backup}.");
+        return false;
     }
 
     // legacy copies still on this avatar (renderers; for the check)
@@ -755,6 +827,11 @@ public static class PortalLegacy
             var report = UpgradeInPlace(d.gameObject);
             EditorUtility.DisplayDialog("Echo Portals", report.Replace("[Portal] ", "").Replace("[Echo Portals] ", ""), "OK");
         }
-        catch (Exception e) { Debug.LogError("[Echo Portals] " + e); EditorUtility.DisplayDialog("Echo Portals", e.Message, "OK"); }
+        catch
+        {
+            const string message = "Couldn't prepare or back up the install materials. Check that the project folder is writable and has enough space.";
+            Debug.LogError("[Echo Portals] " + message);
+            EditorUtility.DisplayDialog("Echo Portals", message, "OK");
+        }
     }
 }

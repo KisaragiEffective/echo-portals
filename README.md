@@ -191,11 +191,19 @@ removed (the build log warns).
 Installs from 0.2.4 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's copies of your materials had their
 Dissolve, render mode and render queue changed. The first build, including play mode, backs up those install files
 in a dated `EchoPortalsBackup-...` folder beside `Assets`, then restores their values from your originals before
-VRCFury records defaults. All avatars sharing the files see the change. You can also select the avatar in edit mode
-and use **Tools > Echo Portals > Upgrade materials**. Check the log for skipped files. Step 90 still tries build
-copies for these, including materials already patched for SPS. If an original is missing, that build copy loses
-Dissolve. If you go back to 0.2.4 with the same install and shaders, close Unity and copy the backed-up `.mat`
-files back to their matching paths. Keep the existing `.meta` files.
+VRCFury records defaults. **The files stay upgraded even if the build fails later.** All avatars sharing those
+files see the change.
+
+Check the log for skipped materials. Echo tries copies later in the build, including for materials already
+patched for SPS. Locked materials with renamed animated properties may still fade out. To fix them, select
+the avatar in edit mode and run **Tools > Echo Portals > Upgrade materials** once. If an original is missing,
+the build turns off Dissolve only on the build copy. The menu command turns it off in the install files,
+keeps the other settings and lists the affected materials.
+
+To undo the upgrade or return to 0.2.4, keep the same install and **do not delete the locked shaders**
+the backups need. Close Unity and save a separate copy of any later edits you want to keep. Copy the
+backed-up `.mat` files to their matching paths, starting with the newest backup and working back to the
+upgrade you want to undo. Keep the existing `.meta` files.
 
 Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
 uncut, as in 0.2.4: you keep them, the copy shows nothing there (the build log and the check name them). A Poiyomi body
