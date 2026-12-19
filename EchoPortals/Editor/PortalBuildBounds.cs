@@ -68,6 +68,11 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
     // off / defaults clip) switches the constraint with it: on pose (frame z = -D) = constraint off and the frame's whole
     // local pose back at its portal (the head's pose would otherwise stay on x, y and rotation); off pose = constraint on.
     public const string FollowPoint = "EchoPortalFollow";
+    // The blue frame's own turn while the portal is off: in the shipped avatar and in every off clip. The follow sets the
+    // frame's pose then, so it doesn't show, but it has to differ from the on pose (straight): Unity can skip writing an
+    // animated value that is the same everywhere, and Portal On then left the frame turned with your head, so the blue ring
+    // didn't cut you.
+    public static readonly Quaternion OffTurn = Quaternion.Euler(0, 1, 0);
 
     public static string Follow(GameObject avatar, Transform rig)
     {
@@ -79,6 +84,11 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         // set in full every build (active, weight 1, not frozen, head source, lift): a follow switched off or frozen in the
         // scene would hide you again; an install's own keeps the turn it got at install (its SDF faces match it)
         var follow = PortalMenu.Follow(root, frame, keepTurn: true);
+        // every axis, no lag: a follow changed by hand could let the frame's own off turn show
+        follow.AffectsPositionX = follow.AffectsPositionY = follow.AffectsPositionZ = true;
+        follow.AffectsRotationX = follow.AffectsRotationY = follow.AffectsRotationZ = true;
+        var so = new SerializedObject(follow);
+        if (so.FindProperty("SmoothingFactor") is SerializedProperty lag) { lag.floatValue = 0; so.ApplyModifiedPropertiesWithoutUndo(); }   // newer SDKs only
         // VRChat applies a constraint's position offset without the source's scale, so on an avatar scaled up in game the
         // lift wouldn't grow with it. The build copy follows a point under the head instead (it scales with the avatar):
         // same place and turn at the build pose, zero offsets.
@@ -102,6 +112,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             var pos = new Vector3(0, 0, clone ? -PortalBuilder.D : f.localPosition.z);   // exits keep their animated z
             if (f.localRotation != Quaternion.identity || f.localPosition != pos) { f.SetLocalPositionAndRotation(pos, Quaternion.identity); straightened++; }
         }
+        frame.localRotation = OffTurn;
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         string path = AnimationUtility.CalculateTransformPath(frame, root);
         var zb = EditorCurveBinding.FloatCurve(path, typeof(Transform), "m_LocalPosition.z");
@@ -126,8 +137,9 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
                 AnimationUtility.SetEditorCurve(target, EditorCurveBinding.FloatCurve(path, type, prop), AnimationCurve.Constant(0, end, v));
             Put(typeof(VRCParentConstraint), "IsActive", portalOn ? 0 : 1);
             Put(typeof(Transform), "m_LocalPosition.x", 0); Put(typeof(Transform), "m_LocalPosition.y", 0);
-            Put(typeof(Transform), "m_LocalRotation.x", 0); Put(typeof(Transform), "m_LocalRotation.y", 0);
-            Put(typeof(Transform), "m_LocalRotation.z", 0); Put(typeof(Transform), "m_LocalRotation.w", 1);
+            var turn = portalOn ? Quaternion.identity : OffTurn;
+            Put(typeof(Transform), "m_LocalRotation.x", turn.x); Put(typeof(Transform), "m_LocalRotation.y", turn.y);
+            Put(typeof(Transform), "m_LocalRotation.z", turn.z); Put(typeof(Transform), "m_LocalRotation.w", turn.w);
             if (full) AnimationUtility.SetEditorCurve(target, EditorCurveBinding.FloatCurve("", typeof(Animator), LiveParam), AnimationCurve.Constant(0, end, portalOn ? 1 : 0));
             EditorUtility.SetDirty(target);
             if (portalOn) on++; else off++;
