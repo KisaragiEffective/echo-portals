@@ -129,7 +129,8 @@ public static class PortalShaderPatch
             if (Regex.IsMatch(line, @"^\s*poiMesh\.localPos\s*=[^=]") || Regex.IsMatch(line, @"^\s*localUVs\[\d+\]\s*=\s*poiMesh\.localPos\.[xyz]\s*;")) continue;
             return line.Trim();
         }
-        var headers = Regex.Matches(src, @"\b([A-Za-z_]\w*)\s*\(([^;{}()]*)\)\s*\{").Cast<Match>().ToList();
+        // function headers (not if / switch / for / while blocks, whose condition also ends in ") {")
+        var headers = Regex.Matches(src, @"\b(?!(?:if|switch|for|while|else|do|return)\b)([A-Za-z_]\w*)\s*\(([^;{}()]*)\)\s*\{").Cast<Match>().ToList();
         string FunctionAt(int pos) => headers.LastOrDefault(h => h.Index < pos)?.Groups[1].Value;
         var byIndex = Regex.Matches(src, @"poiMesh\.uv\[\s*([A-Za-z_]\w*)\s*\]").Cast<Match>().Select(x => FunctionAt(x.Index)).Where(f => f != null).Distinct().ToList();
         foreach (var l in Regex.Matches(src, @"poiMesh\.uv\[(\d+)\]\s*=\s*calculatelocalUV\s*\(").Cast<Match>().Select(x => x.Groups[1].Value).Distinct())
@@ -248,14 +249,17 @@ public static class PortalShaderPatch
         }
     }
 
+    // can this shader take the rest pose? Every program that sets poiMesh.localPos must take the rest edits, or none does
+    // (tessellated programs and Lil Fur shells can't)
+    public static bool RestPossible(string src)
+    {
+        var bodies = ProgramRx.Matches(src).Cast<Match>().Select(x => x.Groups[3].Value).Where(b => FragPragma.IsMatch(b) && FragLocal.IsMatch(b)).ToList();
+        return bodies.Count > 0 && bodies.All(b => RestProgram(b) != null);
+    }
+
     public static string PatchSource(string src, bool rest, out int sites, out bool restApplied)
     {
-        if (rest)
-        {
-            // every program that sets poiMesh.localPos must take the rest edits, or none does
-            var bodies = ProgramRx.Matches(src).Cast<Match>().Select(x => x.Groups[3].Value).Where(b => FragPragma.IsMatch(b) && FragLocal.IsMatch(b)).ToList();
-            rest = bodies.Count > 0 && bodies.All(b => RestProgram(b) != null);
-        }
+        if (rest) rest = RestPossible(src);
         restApplied = rest;
         int n = 0, glows = 0, programs = 0;
         var outText = ProgramRx.Replace(src, mm =>
@@ -622,7 +626,8 @@ public static class PortalRestPose
         if (readsByShader.TryGetValue(path, out var reads)) return reads;
         var text = System.IO.File.ReadAllText(path);
         var key = PortalShaderPatch.TextKey(text);
-        if (!readsByText.TryGetValue(key, out reads)) readsByText[key] = reads = PortalShaderPatch.ReadsLocal(text);
+        // only a shader that can take the rest pose is worth a mesh copy (not tessellated, not Lil Fur)
+        if (!readsByText.TryGetValue(key, out reads)) readsByText[key] = reads = PortalShaderPatch.ReadsLocal(text) && PortalShaderPatch.RestPossible(text);
         return readsByShader[path] = reads;
     }
 
@@ -630,6 +635,28 @@ public static class PortalRestPose
     // shows (two wearers on one path, or two avatars of one name in a play session); the file is replaced, not
     // overwritten, because a mesh asset loaded in the editor keeps drawing its old vertex data when overwritten in place
     static readonly HashSet<string> written = new HashSet<string>();
+    // rest meshes of these bodies that earlier builds left (a second file was needed while a play-mode copy still showed
+    // the first): delete those no renderer shows any more, keep this build's and the first file of each body
+    static int Clean(IEnumerable<string> stems)
+    {
+        int n = 0;
+        var dir = System.IO.Path.GetFullPath(Folder);
+        if (!System.IO.Directory.Exists(dir)) return 0;
+        var shown = new HashSet<Mesh>(Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>().Where(r => !EditorUtility.IsPersistent(r) && r.sharedMesh).Select(r => r.sharedMesh));
+        foreach (var stem in stems)
+            foreach (var f in System.IO.Directory.GetFiles(dir, stem + " *.asset"))
+            {
+                var m = Regex.Match(System.IO.Path.GetFileName(f), "^" + Regex.Escape(stem) + @" (\d+)\.asset$");
+                if (!m.Success || m.Groups[1].Value == "0") continue;
+                var file = $"{Folder}/{System.IO.Path.GetFileName(f)}";
+                if (written.Contains(file)) continue;
+                var mesh = AssetDatabase.LoadAssetAtPath<Mesh>(file);
+                if (mesh && shown.Contains(mesh)) continue;
+                if (AssetDatabase.DeleteAsset(file)) n++;
+            }
+        return n;
+    }
+
     static string FreeFile(string stem, ICollection<SkinnedMeshRenderer> mine)
     {
         for (int i = 0; ; i++)
@@ -674,6 +701,7 @@ public static class PortalRestPose
         var baked = new HashSet<Renderer>();
         int meshes = 0; long bytes = 0, sourceBytes = 0;
         var files = new List<string>();
+        var stems = new HashSet<string>();
         foreach (var w in wearers)
         {
             var all = new List<SkinnedMeshRenderer> { w };
@@ -698,7 +726,9 @@ public static class PortalRestPose
                     b = UnityEngine.Object.Instantiate(m); b.name = m.name;
                     b.SetUVs(4, rest);
                     PortalPaths.Ensure(Folder);
-                    var file = FreeFile($"{Safe(avatar.name.Replace("(Clone)", "").Trim())} {Safe(path)}", all);
+                    var stem = $"{Safe(avatar.name.Replace("(Clone)", "").Trim())} {Safe(path)}";
+                    stems.Add(stem);
+                    var file = FreeFile(stem, all);
                     if (AssetDatabase.LoadAssetAtPath<Mesh>(file)) AssetDatabase.DeleteAsset(file);
                     AssetDatabase.CreateAsset(b, file);
                     written.Add(file); files.Add(file);
@@ -718,9 +748,10 @@ public static class PortalRestPose
         var left = on.Keys.Where(m => readers.Contains(m) && !restOk.Contains(m)).Select(m => m.name).Distinct().ToList();
         if (left.Count > 0) Note($"not every body wearing {string.Join(", ", left.Take(6))}{(left.Count > 6 ? $" (+{left.Count - 6})" : "")} has the rest pose");
         AssetDatabase.SaveAssets();
+        int stale = Clean(stems);
         foreach (var f in files) if (System.IO.File.Exists(f)) bytes += new System.IO.FileInfo(f).Length;
         return $"[Portal] rest pose: {baked.Count} portal bodies on {meshes} baked meshes (UV4, {bytes / 1048576.0:F1} MB written; their source files {sourceBytes / 1048576.0:F1} MB), " +
-               $"{restOk.Count} Poiyomi materials read it ({readers.Count} of {on.Count} use local space)" +
+               $"{restOk.Count} Poiyomi materials read it ({readers.Count} of {on.Count} use local space)" + (stale > 0 ? $", {stale} old rest meshes deleted" : "") +
                (notes.Count > 0 ? "; local-space features follow the portal frame for: " + string.Join("; ", notes) : "");
     }
 }

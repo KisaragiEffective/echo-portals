@@ -561,14 +561,18 @@ public static class PortalLegacy
 
     static void RepatchSps(Material up, Material legacy)
     {
-        var patcher = AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType("VF.Builder.Haptics.SpsPatcher", false)).FirstOrDefault(t => t != null);
-        var patch = patcher?.GetMethod("Patch", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new[] { typeof(Material), typeof(bool), typeof(bool) }, null);
-        if (patch == null) throw SpsStop(legacy, "VRCFury's SPS patcher (SpsPatcher.Patch) wasn't found");
+        // VRCFury's patcher: Haptics.SpsPatcher (1.1437 era) or Haptics.Patcher (newer); Patch(Material, keepImports[, blendshapes])
+        var patch = new[] { "VF.Builder.Haptics.SpsPatcher", "VF.Builder.Haptics.Patcher" }
+            .SelectMany(n => AppDomain.CurrentDomain.GetAssemblies().Select(a => a.GetType(n, false)).Where(t => t != null))
+            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).Where(m => m.Name == "Patch"))
+            .Where(m => { var ps = m.GetParameters(); return (ps.Length == 2 || ps.Length == 3) && ps[0].ParameterType == typeof(Material) && ps.Skip(1).All(p => p.ParameterType == typeof(bool)); })
+            .OrderByDescending(m => m.GetParameters().Length).FirstOrDefault();
+        if (patch == null) throw SpsStop(legacy, "VRCFury's SPS patcher (Haptics SpsPatcher/Patcher.Patch) wasn't found in this VRCFury version");
         bool blendshapes = legacy.HasProperty("_SPS_BlendshapeCount") && legacy.GetFloat("_SPS_BlendshapeCount") > 0;
         try
         {
             if (!PortalThry.Lock(up) || !PortalPoiyomi.Locked(up)) throw SpsStop(legacy, "Thry couldn't lock the upgraded copy");
-            patch.Invoke(null, new object[] { up, false, blendshapes });
+            patch.Invoke(null, patch.GetParameters().Length == 3 ? new object[] { up, false, blendshapes } : new object[] { up, false });
         }
         catch (System.Reflection.TargetInvocationException e) { throw SpsStop(legacy, "VRCFury's SPS patcher failed: " + e.InnerException?.Message); }
         if (!up.shader || !up.shader.name.Contains("SPSPatched/") || !up.HasProperty("_SPS_Bake")) throw SpsStop(legacy, $"the copy came out on <{(up.shader ? up.shader.name : "no shader")}>");

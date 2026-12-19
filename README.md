@@ -194,8 +194,11 @@ Dissolve, render mode (opaque became cutout) and render queue changed. You don't
 **Tools > Echo Portals > Upgrade materials** does the same in place on Echo's install files (select the avatar, edit
 mode), so the check's LEGACY line goes away. A copy whose original can't be found keeps its other settings with
 Dissolve switched off, and the build log names it: remove Echo Portals and install it again for those (then add extra
-orange exits, the clone or full portaling again). An SPS plug material from 0.2.4 is SPS-patched again by the build; if
-that isn't possible, the build stops and asks you to run **Upgrade materials** first.
+orange exits, the clone or full portaling again). An SPS plug material from 0.2.4 is SPS-patched again by the build
+when Echo can call your VRCFury version's SPS patcher (tested with VRCFury 1.1437); otherwise the build stops and asks you
+to run **Upgrade materials** first. After **Upgrade materials** there is no way back to 0.2.4 short of removing Echo
+Portals and installing 0.2.4 again. Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
+uncut, as in 0.2.4: you keep them, the copy shows nothing there.
 
 ## About lilToon
 
