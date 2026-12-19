@@ -337,9 +337,16 @@ public static class PortalShaderPatch
     static Shader Patched(Material m, Shader shader, string srcPath, string src, bool rest, out bool restApplied, out string error)
     {
         error = null;
-        // the key is the generated text itself, so any change to the patch (constants, glow, rest edits) is a new file
-        var text = PatchSource(src, rest, out int sites, out restApplied);
-        var key = Hash($"{CutVersion}|{text}");
+        // the key is the generated text itself, so any change to the patch (constants, glow, rest edits) is a new file;
+        // the text is made once per source text in a session (every build asks again for each material)
+        var memoKey = $"{rest}|{Hash(src)}";
+        if (!patchMemo.TryGetValue(memoKey, out var made))
+        {
+            var t = PatchSource(src, rest, out int n, out bool r);
+            patchMemo[memoKey] = made = (t, n, r, Hash($"{CutVersion}|{t}"));
+        }
+        var (text, sites, key) = (made.text, made.sites, made.key);
+        restApplied = made.rest;
         if (patchedShaders.TryGetValue(key, out var cached) && cached) return cached;
         if (failedKeys.TryGetValue(key, out error)) return null;
         var name = "Hidden/Locked/PortalPatched/" + key;
@@ -361,6 +368,7 @@ public static class PortalShaderPatch
         return patchedShaders[key] = have;
     }
     static readonly Dictionary<string, string> failedKeys = new Dictionary<string, string>();
+    static readonly Dictionary<string, (string text, int sites, bool rest, string key)> patchMemo = new Dictionary<string, (string, int, bool, string)>();
 
     // compile every pass for the material's keywords now (import alone compiles nothing), then ask for errors
     static bool Compiles(Shader s, Material like)
@@ -375,6 +383,7 @@ public static class PortalShaderPatch
         ShaderUtil.GetShaderMessages(s).Where(x => x.severity == UnityEditor.Rendering.ShaderCompilerMessageSeverity.Error)
             .Select(x => $"{x.message} (line {x.line})").FirstOrDefault() ?? "(no message)";
 
+    internal static string TextKey(string s) => Hash(s);
     static string Hash(string s)
     {
         using (var md5 = System.Security.Cryptography.MD5.Create())
@@ -600,15 +609,19 @@ public static class PortalRestPose
     static void Warn(string s) { if (!warnings.Contains(s)) warnings.Add(s); Note(s); }
 
     // does this material's locked shader use local space beyond setting it? (only then a body needs the rest pose)
-    static readonly Dictionary<string, bool> readsByShader = new Dictionary<string, bool>();
+    static readonly Dictionary<string, bool> readsByShader = new Dictionary<string, bool>();   // this build, by file
+    static readonly Dictionary<string, bool> readsByText = new Dictionary<string, bool>();     // the session, by file text
     static bool ReadsLocal(Material m)
     {
         var src = PortalPoiyomi.LockedSource(m);
         if (src.shader.name.Contains("SPSPatched/")) return false;   // SPS keeps frame space (PortalShaderPatch.PatchedShader)
         var path = AssetDatabase.GetAssetPath(src.shader);
         if (string.IsNullOrEmpty(path)) return false;
-        if (!readsByShader.TryGetValue(path, out var reads)) readsByShader[path] = reads = PortalShaderPatch.ReadsLocal(System.IO.File.ReadAllText(path));
-        return reads;
+        if (readsByShader.TryGetValue(path, out var reads)) return reads;
+        var text = System.IO.File.ReadAllText(path);
+        var key = PortalShaderPatch.TextKey(text);
+        if (!readsByText.TryGetValue(key, out reads)) readsByText[key] = reads = PortalShaderPatch.ReadsLocal(text);
+        return readsByShader[path] = reads;
     }
 
     // a mesh file name of this build: never one this build already wrote, nor one a renderer outside this body still
