@@ -244,7 +244,7 @@ public static class PortalSps
         // gates
         PortalPaths.Ensure(PortalBuildClips.Folder);
         // (path, property) pairs the avatar's own clips write: a gate's Off state leaves those to them (they write every frame);
-        // anything else gets its resting value back in Off (WD is off, so On's value would otherwise stick)
+        // anything else gets its resting value back in Off (with write defaults off, On's value would otherwise stick)
         var driven = new HashSet<(string, string)>(PortalBuildClips.Clips(d).SelectMany(c => AnimationUtility.GetCurveBindings(c)).Select(b => (b.path, b.propertyName)));
         int index = 0;
         foreach (var piece in built)
@@ -330,6 +330,17 @@ public static class PortalSps
         return $"hip tags: wearer plug senders {ws}, wearer plug Self receivers {wr}, copy senders {cs}";
     }
 
+    // VRCFury has already given the whole avatar one write-defaults setting, and these layers come after it: they take the
+    // same one. Left off on an avatar built with them on, Portal On's pose stayed after Portal Off. Additive layers and direct
+    // blend trees are always on, so they don't count; an avatar that is mixed anyway gets off, as before.
+    static bool WriteDefaults(AnimatorController fx)
+    {
+        bool Direct(Motion m) => m is BlendTree t && (t.blendType == BlendTreeType.Direct || t.children.Any(c => Direct(c.motion)));
+        return !fx.layers.Where(l => l.stateMachine && l.blendingMode != AnimatorLayerBlendingMode.Additive)
+            .Select(l => PortalBuildClips.AllStates(l.stateMachine).ToList()).Where(states => !states.Any(st => Direct(st.motion)))
+            .Any(states => states.Any(st => !st.writeDefaultValues));
+    }
+
     static void AddGate(AnimatorController fx, string param, string name, List<(string path, Type type, string prop, float v)> on, List<(string path, Type type, string prop, float v)> off)
     {
         if (!fx.parameters.Any(p => p.name == param)) fx.AddParameter(param, AnimatorControllerParameterType.Float);
@@ -341,8 +352,9 @@ public static class PortalSps
         }
         var sm = new AnimatorStateMachine { name = "PortalSps " + name, hideFlags = HideFlags.HideInHierarchy };
         AssetDatabase.AddObjectToAsset(sm, fx);
-        var sOff = sm.AddState("Off"); sOff.motion = Clip("off", off); sOff.writeDefaultValues = false;
-        var sOn = sm.AddState("On"); sOn.motion = Clip("on", on); sOn.writeDefaultValues = false;
+        bool wd = WriteDefaults(fx);
+        var sOff = sm.AddState("Off"); sOff.motion = Clip("off", off); sOff.writeDefaultValues = wd;
+        var sOn = sm.AddState("On"); sOn.motion = Clip("on", on); sOn.writeDefaultValues = wd;
         sm.defaultState = sOff;
         var t1 = sOff.AddTransition(sOn); t1.hasExitTime = false; t1.duration = 0; t1.AddCondition(AnimatorConditionMode.Greater, 0.5f, param);
         var t2 = sOn.AddTransition(sOff); t2.hasExitTime = false; t2.duration = 0; t2.AddCondition(AnimatorConditionMode.Less, 0.5f, param);
