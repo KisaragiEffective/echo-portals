@@ -1,0 +1,162 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using UnityEngine;
+using VRC.Dynamics;
+using VRC.SDK3.Dynamics.Constraint.Components;
+using VRC.SDKBase.Editor.BuildPipeline;
+
+// The copy's bones mirror your skeleton as it was at install: each copied bone follows its wearer bone with a LOCAL-space
+// parent constraint, so it is only right while its parent is the copy of its wearer bone's parent. Build tools can change
+// your skeleton before Echo's steps run. Marshmallow PB (NDMF, Resolving phase) puts a generated, physics-driven bone with
+// the SAME name between the chest and each breast bone and moves the breast bone's children up to it. The copy then read a
+// pose relative to the new bone but applied it under the copied chest, so the copy's breasts sat inside its chest, and the
+// bone trim (99870) baked that wrong pose because the breast bone itself no longer moves relative to its new parent.
+// At build, after every other tool and before Echo's own steps (99770), each copied bone whose wearer bone now has another
+// parent is moved under the copy of that parent. Wearer bones in between that have no copy get one, with the same local-space
+// parent constraint (the bone trim at 99870 removes it again where the bone can't move, and adds a scale constraint where it
+// is scaled). Wearer bones whose new parent chain leaves the hips are left as they were. A bone that is still below its copied
+// parent's bone, with only still, zero-offset wrappers in between (Modular Avatar / VRCFury armature links make those), keeps
+// its copy as installed: the copy already lands in the same place. On an avatar whose skeleton no build tool really changed,
+// this step changes nothing.
+public static class PortalBoneParents
+{
+    public static string Apply(GameObject avatar)
+    {
+        var root = avatar.transform;
+        var rig = root.Find(PortalBuilder.RigName);
+        if (!rig) return null;
+        var anim = avatar.GetComponent<Animator>();
+        var hips = anim && anim.isHuman ? anim.GetBoneTransform(HumanBodyBones.Hips) : null;
+        if (!hips) return "[Portal] bone parents: no humanoid hips, skipped";
+
+        // every copied skeleton, as the bone trim finds them: exits' Flip, clone exits' Flip, clone bodies' Body, Twin / Rev
+        var skeletons = PortalExits.All(rig).Concat(PortalExits.Clones(rig)).Concat(PortalExits.FullParts(rig))
+            .SelectMany(e => new[] { e.Find("Flip"), e.Find("Body") }).Where(f => f).ToList();
+        int moved = 0, made = 0, outside = 0;
+        HashSet<Transform> moving = null;
+        var inserted = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var skeleton in skeletons)
+        {
+            var hipsCopy = skeleton.Find(hips.name);
+            if (!hipsCopy) continue;
+            // wearer bone -> its copy in this skeleton: a bone under the copied hips with a local-space parent constraint whose one
+            // source is a wearer transform. No name check: Modular Avatar's Merge Armature renames merged outfit bones
+            // ("Skirt_Root$<guid>"), and those copies must still be found (the hips copy follows a rig object; the rig's cameras
+            // sit beside the copied hips, not under them)
+            var copyOf = new Dictionary<Transform, Transform> { [hips] = hipsCopy };
+            foreach (var c in hipsCopy.GetComponentsInChildren<VRCParentConstraint>(true))
+            {
+                if (c.transform == hipsCopy || !c.SolveInLocalSpace || c.Sources.Count != 1) continue;
+                var src = c.Sources[0].SourceTransform;
+                if (!src || src.IsChildOf(rig) || !src.IsChildOf(root)) continue;
+                if (!copyOf.ContainsKey(src)) copyOf[src] = c.transform;
+            }
+
+            // the copy of a wearer bone under the hips, made (with copies of its missing parents) if it has none yet
+            Transform Ensure(Transform w)
+            {
+                if (!w) return null;
+                if (copyOf.TryGetValue(w, out var have)) return have;
+                if (!w.IsChildOf(hips)) return null;
+                var parent = Ensure(w.parent);
+                if (!parent) return null;
+                var c = new GameObject(w.name).transform;
+                c.SetParent(parent, false);
+                c.localPosition = w.localPosition; c.localRotation = w.localRotation; c.localScale = w.localScale;
+                var k = c.gameObject.AddComponent<VRCParentConstraint>();
+                k.Sources.Add(new VRCConstraintSource(w, 1f, Vector3.zero, Vector3.zero));
+                k.SolveInLocalSpace = true; k.GlobalWeight = 1; k.Locked = true; k.RebakeOffsetsWhenUnfrozen = false; k.FreezeToWorld = false; k.IsActive = true;
+                made++; inserted.Add(w.name);
+                return copyOf[w] = c;
+            }
+
+            var sourceOf = copyOf.ToDictionary(kv => kv.Value, kv => kv.Key);
+            // parents first, so a bone that moved above one of its old ancestors is settled before that ancestor
+            foreach (var w in copyOf.Keys.Where(w => w != hips).OrderBy(Depth).ToList())
+            {
+                var c = copyOf[w];
+                // still under its copied parent's bone, with only still, zero-offset transforms in between (Modular Avatar /
+                // VRCFury armature links leave such wrappers): the copy already ends up in the same place, so it stays as installed
+                if (c.parent && sourceOf.TryGetValue(c.parent, out var was) && w.parent && (w.parent == was || (w.parent.IsChildOf(was) && StillBetween(w.parent, was, moving ??= Moving(avatar, rig))))) continue;
+                var want = Ensure(w.parent);
+                if (!want) { outside++; continue; }
+                if (c.parent == want || want == c || want.IsChildOf(c)) continue;
+                c.SetParent(want, false);
+                c.localPosition = w.localPosition; c.localRotation = w.localRotation; c.localScale = w.localScale;
+                moved++;
+            }
+        }
+        if (moved == 0 && made == 0) return null;
+        return $"[Portal] bone parents: a build tool changed your skeleton; {moved} copied bones moved to their bones' new parents, {made} bones in between copied ({string.Join(", ", inserted)})" +
+            (outside > 0 ? $"; {outside} copied bones kept (their bones' parents are outside the hips)" : "");
+    }
+
+    static int Depth(Transform t) { int d = 0; for (var x = t; x; x = x.parent) d++; return d; }
+
+    // from (inclusive) up to ancestor (exclusive): none can move at runtime, and together they don't offset `from` from the
+    // ancestor (VRCFury's link wrappers come in pairs whose offsets cancel: "[VF..] Head from X" and its "Original Object")
+    static bool StillBetween(Transform from, Transform ancestor, HashSet<Transform> moving)
+    {
+        for (var x = from; x && x != ancestor; x = x.parent) if (moving.Contains(x)) return false;
+        if (from == ancestor) return true;
+        var s = (ancestor.worldToLocalMatrix * from.localToWorldMatrix).lossyScale;
+        return (from.position - ancestor.position).magnitude < 1e-4f   // 0.1 mm in the world
+            && AngleDeg(Quaternion.Inverse(ancestor.rotation) * from.rotation) < 0.01f
+            && Mathf.Abs(s.x - 1) < 1e-4f && Mathf.Abs(s.y - 1) < 1e-4f && Mathf.Abs(s.z - 1) < 1e-4f;
+    }
+
+    // a rotation's angle, exact near zero (Quaternion.Angle's acos can't tell anything under about 0.1 deg from 0)
+    static float AngleDeg(Quaternion q) =>
+        2f * Mathf.Atan2(new Vector3(q.x, q.y, q.z).magnitude, Mathf.Abs(q.w)) * Mathf.Rad2Deg;
+
+    // transforms that can move at runtime: as PortalBoneTrim counts them (humanoid bones, eye-look, eyelid and jaw-flap bones,
+    // PhysBone chains, constraint targets, transforms animated by a clip of the built controllers), with one difference on
+    // purpose: a PhysBone's ignored transforms don't count, since VRCFury keeps its link wrappers out of PhysBones that way
+    static HashSet<Transform> Moving(GameObject avatar, Transform rig)
+    {
+        var root = avatar.transform;
+        var moving = new HashSet<Transform>();
+        var anim = avatar.GetComponent<Animator>();
+        if (anim && anim.isHuman)
+            foreach (HumanBodyBones b in Enum.GetValues(typeof(HumanBodyBones)))
+                if (b != HumanBodyBones.LastBone && anim.GetBoneTransform(b) is Transform t) moving.Add(t);
+        var desc = avatar.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
+        if (desc && desc.enableEyeLook)
+        {
+            var e = desc.customEyeLookSettings;
+            moving.Add(e.leftEye); moving.Add(e.rightEye);
+            if (e.eyelidType == VRC.SDK3.Avatars.Components.VRCAvatarDescriptor.EyelidType.Bones)
+                foreach (var t in new[] { e.upperLeftEyelid, e.upperRightEyelid, e.lowerLeftEyelid, e.lowerRightEyelid }) moving.Add(t);
+        }
+        if (desc && desc.lipSync == VRC.SDKBase.VRC_AvatarDescriptor.LipSyncStyle.JawFlapBone) moving.Add(desc.lipSyncJawBone);
+        foreach (var pb in avatar.GetComponentsInChildren<VRCPhysBoneBase>(true))
+        {
+            if (pb.transform.IsChildOf(rig)) continue;
+            var ignored = pb.ignoreTransforms != null ? pb.ignoreTransforms.Where(x => x).ToList() : new List<Transform>();
+            foreach (var t in (pb.rootTransform ? pb.rootTransform : pb.transform).GetComponentsInChildren<Transform>(true))
+                if (!ignored.Any(x => t.IsChildOf(x))) moving.Add(t);
+        }
+        foreach (var c in avatar.GetComponentsInChildren<VRCConstraintBase>(true))
+            if (!c.transform.IsChildOf(rig)) moving.Add(c.TargetTransform ? c.TargetTransform : c.transform);
+        foreach (var c in avatar.GetComponentsInChildren<Component>(true).OfType<UnityEngine.Animations.IConstraint>()) moving.Add(((Component)c).transform);
+        if (desc)
+            foreach (var clip in PortalBuildClips.Clips(desc))
+                foreach (var b in UnityEditor.AnimationUtility.GetCurveBindings(clip))
+                    if (b.type == typeof(Transform) && (b.path.Length == 0 ? root : root.Find(b.path)) is Transform t) moving.Add(t);
+        moving.Remove(null);
+        return moving;
+    }
+}
+
+public sealed class PortalBoneParentsBuild : IVRCSDKPreprocessAvatarCallback
+{
+    public int callbackOrder => 99770;   // after VRCFury (-10000), NDMF (-11000 / -1025) and optimizers; before Echo's own steps (99780+)
+    public bool OnPreprocessAvatar(GameObject avatar)
+    {
+        if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        try { var r = PortalBoneParents.Apply(avatar); if (r != null) Debug.Log(r); }
+        catch (Exception e) { Debug.LogWarning("[Portal] WARNING bone parents stopped partway (some copied bones may already be moved): " + e); }
+        return true;
+    }
+}
