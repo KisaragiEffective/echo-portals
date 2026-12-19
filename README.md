@@ -193,7 +193,8 @@ Installs from 0.2.4 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's 
 Dissolve, render mode and render queue changed. The first build, including play mode, backs up those install files
 in a dated `EchoPortalsBackup-...` folder beside `Assets`, then restores their values from your originals before
 VRCFury records defaults. **The files stay upgraded even if the build fails later.** All avatars sharing those
-files see the change.
+files see the change. If you changed Dissolve, render mode or render queue on one of these install materials yourself, the
+upgrade replaces that with your original material's setting. The backup keeps your version.
 
 Check the log for skipped materials. Echo tries copies later in the build, including for materials already
 patched for SPS. Locked materials with renamed animated properties may still fade out. To fix them, select
