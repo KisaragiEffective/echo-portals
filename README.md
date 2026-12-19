@@ -97,10 +97,9 @@ remove Echo Portals from the avatar and install it again. An install from 0.1 wi
 1. In the scene, select your avatar (the object with the VRC Avatar Descriptor).
 2. Choose **Tools > Echo Portals > Install on selected avatar**.
 3. Read the report in the Console. It lists the parts that go through the portal ("(off)" means clothing that's
-   off by default, also covered), any part that can't be cut, and the menu that was added. A WARNING line is also
-   shown when the install finishes. If no part can
-   be cut (for example if every material uses lilToon Lite), the installer stops, adds nothing to the avatar and
-   lists the shaders it found.
+   off by default, also covered), any part that can't be cut, and the menu that was added. If no part can be cut
+   (for example if every material uses lilToon Lite), the installer stops, adds nothing to the avatar and lists the
+   shaders it found.
 
 Everything the installer creates goes into `Assets/EchoPortals/Generated/<avatar name>`. Before it changes anything
 it saves `install-record.json` there, so it can be removed again.
@@ -181,9 +180,11 @@ Poiyomi Toon 9.x and 10, and Pro 10 and 11. Echo Portals is not affiliated with 
 In edit mode the Poiyomi parts aren't cut (nothing is locked yet); enter play mode to see the cut.
 
 Poiyomi features in local space (local UVs, a dissolve in local space, an emission scroll) stay on your body as
-before installing: the build gives each portal mesh its rest position (the pose in the scene) as an extra UV channel
-(UV4). That position is fixed, so blendshapes and vertex offsets don't move it. A mesh that already uses UV4 keeps the
-portal's space there, and the check lists it (LOCAL-SPACE).
+before installing: for each portal mesh whose Poiyomi materials use local space, the build adds its rest position (the
+pose in the scene) as an extra UV channel (UV4). That position is fixed, so blendshapes and vertex offsets don't move
+it. These keep the portal's space instead, and the check lists them (LOCAL-SPACE): a mesh that already uses UV4, an
+SPS plug (VRCFury's SPS patch), tessellated and Lil Fur shaders, and a mesh whose original root bone an optimizer
+removed (the build log warns).
 
 ### Updating from 0.2.4 or older
 
@@ -193,7 +194,8 @@ Dissolve, render mode (opaque became cutout) and render queue changed. You don't
 **Tools > Echo Portals > Upgrade materials** does the same in place on Echo's install files (select the avatar, edit
 mode), so the check's LEGACY line goes away. A copy whose original can't be found keeps its other settings with
 Dissolve switched off, and the build log names it: remove Echo Portals and install it again for those (then add extra
-orange exits, the clone or full portaling again).
+orange exits, the clone or full portaling again). An SPS plug material from 0.2.4 is SPS-patched again by the build; if
+that isn't possible, the build stops and asks you to run **Upgrade materials** first.
 
 ## About lilToon
 
