@@ -91,7 +91,7 @@ public static class PortalGuard
 
     // the scene value of an animated property; components AnimationUtility can't read (VRC constraints) via their
     // serialized field
-    static bool TryRead(GameObject avatar, EditorCurveBinding b, out float value)
+    public static bool TryRead(GameObject avatar, EditorCurveBinding b, out float value)
     {
         if (AnimationUtility.GetFloatValue(avatar, b, out value)) return true;
         value = 0;

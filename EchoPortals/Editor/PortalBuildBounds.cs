@@ -22,9 +22,10 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         if (!rig) return true;
         try { PortalRootBones.Verify(avatar, "during Echo's build steps"); }
         catch (System.Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers: " + e.Message); }
-        try { Debug.Log(Rest(avatar, rig)); }   // before Follow, which treats its clip like any other off clip
-        catch (Exception e) { PortalLog.Failed("resting values", e); return false; }
-        try { Debug.Log(Follow(avatar, rig)); }
+        AnimationClip resting = null;   // before Follow, which puts the portal-off follow in this clip too
+        try { var said = Rest(avatar, rig, out resting); if (said.Contains("WARNING")) Debug.LogWarning(said); else Debug.Log(said); }
+        catch (Exception e) { Debug.LogWarning($"[Portal] WARNING: couldn't check the write defaults{(resting ? "" : ", nothing changed")}. If Echo's toggles stay on after you switch them off: {FixDefaults} ({e})"); }
+        try { Debug.Log(Follow(avatar, rig, resting)); }
         catch (Exception e) { PortalLog.Failed("portal-off follow", e); return false; }   // never upload a portal that hides you from others
         int fixedCount = 0;
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -71,88 +72,135 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
     // one layer of its own, right below the lowest one its toggles play in, that holds their resting values. No mix = no change.
     // Only Echo's own objects: what is inside a body copy or a copied SPS piece is mirrored from your own animations
     // and stays in step with them.
+    // It never stops a build: what it can't do safely it leaves as it was, with a warning that names the toggles.
     public const string RestLayer = "Echo Portals resting values";
-    public static string Rest(GameObject avatar, Transform rig)
+    const string FixDefaults = "add VRCFury's Fix Write Defaults to the avatar (Force Off if your own animations have write defaults off), then build again.";
+    public static string Rest(GameObject avatar, Transform rig, out AnimationClip resting)
     {
+        resting = null;
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
-        var fx = d.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController as AnimatorController;
-        if (!fx) return "[Portal] write defaults: no FX controller to check";
+        var own = d.baseAnimationLayers.FirstOrDefault(l => l.type == VRCAvatarDescriptor.AnimLayerType.FX).animatorController;
+        if (!(own is AnimatorController fx))
+            return own ? $"[Portal] WARNING: couldn't check the write defaults, the FX controller '{own.name}' is a {own.GetType().Name}. If Echo's toggles stay on after you switch them off: {FixDefaults}"
+                       : "[Portal] write defaults: no FX controller to check";
         bool Direct(Motion m) => Trees(m).Any(t => t.blendType == BlendTreeType.Direct);   // always on: says nothing about the avatar
         var layers = fx.layers;
         var states = layers.SelectMany((l, i) => (l.stateMachine ? PortalBuildClips.AllStates(l.stateMachine) : Enumerable.Empty<AnimatorState>()).Select(st => (i, l, st))).ToList();
         var normal = states.Where(x => x.l.blendingMode != AnimatorLayerBlendingMode.Additive && !Direct(x.st.motion)).ToList();
         int on = normal.Count(x => x.st.writeDefaultValues), off = normal.Count - on;
-        string head = $"[Portal] write defaults: {on} on / {off} off in the built FX";
-        if (off == 0) return head + ", not mixed, nothing added";
+        string head = $"{on} on / {off} off in the built FX";
+        if (off == 0) return $"[Portal] write defaults: {head}, not mixed, nothing added";
 
         string rigPath = AnimationUtility.CalculateTransformPath(rig, avatar.transform) + "/";
         var mirrored = PortalExits.Copies(rig).Concat(rig.GetComponentsInChildren<Transform>(true).Where(t => t.name.StartsWith("PortalSps ", StringComparison.Ordinal)))
             .Select(t => AnimationUtility.CalculateTransformPath(t, avatar.transform) + "/").ToList();
         // every clip that writes one of Echo's own values, and which toggle it belongs to: in any of the avatar's controllers, a
-        // layer is one toggle (it can have several clips), and so is each part of a one-state direct blend tree
-        var writers = new Dictionary<EditorCurveBinding, List<(string toggle, AnimationClip clip)>>();
-        void Note(string toggle, IEnumerable<AnimationClip> clips)
+        // layer is one toggle (it can have several clips), and so is each part of a one-state direct blend tree.
+        // layer = its number in the FX if it plays there with write defaults on, else -1
+        var writers = new Dictionary<EditorCurveBinding, List<(string id, string toggle, int layer, AnimationClip clip)>>();
+        void Note(string id, string toggle, int layer, IEnumerable<AnimationClip> clips)
         {
             foreach (var clip in clips.Where(c => c).Distinct())
                 foreach (var b in AnimationUtility.GetCurveBindings(clip))
                 {
                     if (!b.path.StartsWith(rigPath, StringComparison.Ordinal) || mirrored.Any(p => b.path.StartsWith(p, StringComparison.Ordinal))) continue;
-                    if (!writers.TryGetValue(b, out var w)) writers[b] = w = new List<(string, AnimationClip)>();
-                    w.Add((toggle, clip));
+                    if (!writers.TryGetValue(b, out var w)) writers[b] = w = new List<(string, string, int, AnimationClip)>();
+                    w.Add((id, toggle, layer, clip));
                 }
         }
         foreach (var rc in PortalBuildClips.Controllers(d))
         {
-            if (!(rc is AnimatorController ctrl)) { Note(rc.name, rc.animationClips); continue; }
-            foreach (var l in ctrl.layers.Where(l => l.stateMachine))
+            if (!(rc is AnimatorController ctrl)) { Note(rc.name, rc.name, -1, rc.animationClips); continue; }
+            var ls = ctrl == fx ? layers : ctrl.layers;
+            for (int i = 0; i < ls.Length; i++)
             {
-                var motions = PortalBuildClips.AllStates(l.stateMachine).Select(st => st.motion).ToList();
-                if (motions.Count == 1 && motions[0] is BlendTree t && t.blendType == BlendTreeType.Direct)
-                    for (int c = 0; c < t.children.Length; c++) Note($"{ctrl.name} > {l.name} > {t.children[c].directBlendParameter} ({c})", Clips(t.children[c].motion));
-                else Note($"{ctrl.name} > {l.name}", motions.SelectMany(Clips));
+                if (!ls[i].stateMachine) continue;
+                var sts = PortalBuildClips.AllStates(ls[i].stateMachine).ToList();
+                int At(AnimatorState st) => ctrl == fx && st.writeDefaultValues ? i : -1;
+                if (sts.Count == 1 && sts[0].motion is BlendTree t && t.blendType == BlendTreeType.Direct)
+                {
+                    var ch = t.children;
+                    for (int c = 0; c < ch.Length; c++) Note($"{ctrl.GetInstanceID()} {i} {c}", ToggleName(ch[c], ls[i].name), At(sts[0]), Clips(ch[c].motion));
+                }
+                else foreach (var st in sts) Note($"{ctrl.GetInstanceID()} {i}", Plain(ls[i].name), At(st), Clips(st.motion));
             }
         }
         // a layer with one state and one clip always plays (VRCFury's "Defaults" is one): what it writes comes back by itself
         var always = new HashSet<EditorCurveBinding>(states.GroupBy(x => x.i).Where(g => g.Count() == 1).Select(g => g.First().st.motion).OfType<AnimationClip>().SelectMany(AnimationUtility.GetCurveBindings));
         var rest = new AnimationClip { name = RestLayer };
-        var added = new HashSet<EditorCurveBinding>();
-        var left = new SortedSet<string>(StringComparer.Ordinal);
-        int at = layers.Length;
-        foreach (var (i, _, st) in states.Where(x => x.st.writeDefaultValues))
-            foreach (var clip in Clips(st.motion).Where(c => c).Distinct())
-                foreach (var b in AnimationUtility.GetCurveBindings(clip))
-                {
-                    if (always.Contains(b) || !writers.TryGetValue(b, out var w)) continue;
-                    if (!AnimationUtility.GetFloatValue(avatar, b, out float v)) { left.Add($"{b.path} {b.propertyName}: no resting value found"); continue; }
-                    var toggles = w.Select(x => x.toggle).Distinct().ToList();
-                    if (toggles.Count > 1) { left.Add($"{b.path} {b.propertyName}: animated in {toggles.Count} places ({string.Join(", ", toggles)})"); continue; }
-                    if (w.Any(x => AnimationUtility.GetEditorCurve(x.clip, b).keys.All(k => Mathf.Abs(k.value - v) < 1e-4f))) continue;   // the toggle brings it back itself
-                    AnimationUtility.SetEditorCurve(rest, b, AnimationCurve.Constant(0, 1f / 60f, v));
-                    added.Add(b); at = Mathf.Min(at, i);
-                }
-        string tail = left.Count == 0 ? "" : $"; {left.Count} value(s) left as they are: {string.Join("; ", left.Take(6))}";
-        if (added.Count == 0) return head + ", Echo's toggles already have their resting values, nothing added" + tail;
-        if (!PortalBuildClips.Generated(fx)) throw new Exception($"this avatar mixes write defaults, so {added.Count} value(s) of Echo's toggles would stay on, and its FX controller isn't a build copy that Echo may edit: {AssetDatabase.GetAssetPath(fx)}");
+        var covered = new SortedSet<string>(StringComparer.Ordinal);
+        var left = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);   // toggle: what stays as it is, and why
+        int at = layers.Length, count = 0;
+        foreach (var kv in writers)
+        {
+            var b = kv.Key; var w = kv.Value;
+            if (always.Contains(b) || w.All(x => x.layer < 0)) continue;
+            var toggles = w.Select(x => x.toggle).Distinct().ToList();
+            string why = null; float v = 0;
+            if (w.Select(x => x.id).Distinct().Count() > 1) why = $"animated in several places: {string.Join(", ", toggles)}";
+            else if (!PortalGuard.TryRead(avatar, b, out v)) why = "its resting value can't be read";
+            if (why != null)
+            {
+                foreach (var t in toggles) (left.TryGetValue(t, out var l) ? l : left[t] = new List<string>()).Add($"{b.path} {b.propertyName}, {why}");
+                continue;
+            }
+            if (w.Any(x => AnimationUtility.GetEditorCurve(x.clip, b).keys.All(k => Mathf.Abs(k.value - v) < 1e-4f))) continue;   // the toggle brings it back itself
+            AnimationUtility.SetEditorCurve(rest, b, AnimationCurve.Constant(0, 1f / 60f, v));
+            covered.UnionWith(toggles); count++;
+            at = Mathf.Min(at, w.Where(x => x.layer >= 0).Min(x => x.layer));
+        }
+        string open = left.Count == 0 ? "" : $" These may stay on after you switch them off: {string.Join("; ", left.Select(x => $"'{x.Key}' ({x.Value[0]}{(x.Value.Count > 1 ? $", +{x.Value.Count - 1} more" : "")})"))}. If they do, {FixDefaults}";
+        if (count == 0) return left.Count == 0 ? $"[Portal] write defaults: {head}, Echo's toggles already have their resting values, nothing added" : $"[Portal] WARNING: write defaults: {head}, nothing added.{open}";
 
+        // the layers from there on get the next number: whatever names one of them by number has to follow
+        var controls = new List<VRC.SDKBase.VRC_AnimatorLayerControl>(); string blocked = null;
+        if (!PortalBuildClips.Generated(fx)) blocked = $"the FX controller '{fx.name}' isn't a build copy, so Echo doesn't edit it";
+        foreach (var rc in PortalBuildClips.Controllers(d))
+        {
+            var ctrl = rc as AnimatorController; bool mayEdit = ctrl && PortalBuildClips.Generated(ctrl);
+            for (var o = rc as AnimatorOverrideController; o && !ctrl; o = o.runtimeAnimatorController as AnimatorOverrideController) ctrl = o.runtimeAnimatorController as AnimatorController;
+            if (!ctrl) continue;
+            var hits = Behaviours(ctrl).OfType<VRC.SDKBase.VRC_AnimatorLayerControl>().Distinct().Where(c => c.playable == VRC.SDKBase.VRC_AnimatorLayerControl.BlendableLayer.FX && c.layer >= at).ToList();
+            if (hits.Count > 0 && !mayEdit) blocked = blocked ?? $"'{ctrl.name}' isn't a build copy and controls FX layers by number, and those would shift";
+            controls.AddRange(hits);
+        }
+        if (blocked != null) return $"[Portal] WARNING: write defaults: {head}, mixed, nothing added: {blocked}. These of Echo's toggles may stay on after you switch them off: {string.Join(", ", covered.Union(left.Keys).Select(t => $"'{t}'"))}. If they do, {FixDefaults}";
+
+        // nothing on the avatar has changed up to here
         var sm = new AnimatorStateMachine { name = RestLayer, hideFlags = HideFlags.HideInHierarchy };
         if (EditorUtility.IsPersistent(fx)) { AssetDatabase.AddObjectToAsset(rest, fx); AssetDatabase.AddObjectToAsset(sm, fx); }
-        var resting = sm.AddState("Resting"); resting.motion = rest; resting.writeDefaultValues = false;
-        sm.defaultState = resting;
-        // the layers from there on get the next number: whatever names one of them by number follows
+        var state = sm.AddState("Resting"); state.motion = rest; state.writeDefaultValues = false;
+        sm.defaultState = state;
         foreach (var l in layers) if (l.syncedLayerIndex >= at) l.syncedLayerIndex++;
-        foreach (var ctrl in PortalBuildClips.Controllers(d).OfType<AnimatorController>().Where(PortalBuildClips.Generated))
-            foreach (var c in ctrl.layers.Where(l => l.stateMachine).SelectMany(l => Behaviours(l.stateMachine)).OfType<VRC.SDKBase.VRC_AnimatorLayerControl>().Distinct())
-                if (c.playable == VRC.SDKBase.VRC_AnimatorLayerControl.BlendableLayer.FX && c.layer >= at) { c.layer++; EditorUtility.SetDirty(c); }
         var all = layers.ToList();
         all.Insert(at, new AnimatorControllerLayer { name = RestLayer, stateMachine = sm, defaultWeight = 1, avatarMask = layers[at].avatarMask });
         if (at == 0) all[1].defaultWeight = 1;   // Unity plays the first layer in full whatever its weight says; now it has to say so
         fx.layers = all.ToArray();
+        resting = rest;
+        foreach (var c in controls.Distinct()) { c.layer++; EditorUtility.SetDirty(c); }
         EditorUtility.SetDirty(fx);
-        return $"{head}, mixed: {added.Count} resting value(s) of Echo's toggles added as a layer of their own (layer {at} of {all.Count}){tail}";
+        return $"[Portal] {(left.Count > 0 ? "WARNING: " : "")}write defaults: {head}, mixed: {count} resting value(s) of Echo's toggles added as a layer of their own (layer {at} of {all.Count}).{open}";
     }
 
-    static IEnumerable<StateMachineBehaviour> Behaviours(AnimatorStateMachine sm) =>
-        sm.behaviours.Concat(sm.states.SelectMany(s => s.state.behaviours)).Concat(sm.stateMachines.SelectMany(s => Behaviours(s.stateMachine))).Where(b => b);
+    // "[VF12] Portal/Place A" / "VF12_Portal/Place A" = the toggle's menu path
+    static string Plain(string s) => System.Text.RegularExpressions.Regex.Replace(s ?? "", @"^(\[VF\d+\] |VF\d+_)", "");
+    static string ToggleName(ChildMotion part, string layer)
+    {
+        bool One(string p) => string.IsNullOrEmpty(p) || System.Text.RegularExpressions.Regex.IsMatch(p, @"^VF_?\d*_One$");   // VRCFury's always-on weight
+        var name = new[] { part.directBlendParameter }.Concat(Trees(part.motion).Select(t => t.blendParameter)).FirstOrDefault(p => !One(p)) ?? Clips(part.motion).FirstOrDefault(c => c)?.name;
+        return Plain(name ?? layer);
+    }
+
+    // every state machine behaviour of a controller, synced layers' own ones included
+    static IEnumerable<StateMachineBehaviour> Behaviours(AnimatorController ctrl)
+    {
+        var ls = ctrl.layers;
+        IEnumerable<StateMachineBehaviour> In(AnimatorStateMachine sm) => sm.behaviours.Concat(sm.states.SelectMany(s => s.state.behaviours)).Concat(sm.stateMachines.SelectMany(s => In(s.stateMachine)));
+        var found = ls.Where(l => l.stateMachine).SelectMany(l => In(l.stateMachine));
+        foreach (var l in ls.Where(l => l.syncedLayerIndex >= 0 && l.syncedLayerIndex < ls.Length && ls[l.syncedLayerIndex].stateMachine))
+            found = found.Concat(PortalBuildClips.AllStates(ls[l.syncedLayerIndex].stateMachine).SelectMany(st => l.GetOverrideBehaviours(st) ?? new StateMachineBehaviour[0]));
+        return found.Where(b => b).ToList();
+    }
 
     // Portal off = the blue frame rides your head (PortalMenu.Follow; avatars installed before 0.2.4 get it here, so a new
     // build alone fixes them). Every built clip that moves the blue frame (Portal On; with write defaults off also VRCFury's
@@ -165,7 +213,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
     // didn't cut you.
     public static readonly Quaternion OffTurn = Quaternion.Euler(0, 1, 0);
 
-    public static string Follow(GameObject avatar, Transform rig)
+    public static string Follow(GameObject avatar, Transform rig, AnimationClip resting = null)
     {
         var root = avatar.transform;
         var pA = rig.Find("PortalA");
@@ -216,12 +264,12 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         foreach (var ctrl in PortalBuildClips.Controllers(d).OfType<UnityEditor.Animations.AnimatorController>())
             foreach (var layer in ctrl.layers.Where(l => l.stateMachine))
                 foreach (var st in PortalBuildClips.AllStates(layer.stateMachine))
-                    if (!st.writeDefaultValues && Clips(st.motion).Any(c => AnimationUtility.GetEditorCurve(c, zb) is AnimationCurve z && z.length > 0 && Mathf.Abs(z.Evaluate(0) + PortalBuilder.D) < 1e-3f)) wdOff = true;
+                    if (!st.writeDefaultValues && Clips(st.motion).Any(c => c != resting && AnimationUtility.GetEditorCurve(c, zb) is AnimationCurve z && z.length > 0 && Mathf.Abs(z.Evaluate(0) + PortalBuilder.D) < 1e-3f)) wdOff = true;
         foreach (var clip in PortalBuildClips.Clips(d))
         {
             var z = AnimationUtility.GetEditorCurve(clip, zb);
             if (z == null || z.length == 0) continue;
-            bool portalOn = Mathf.Abs(z.Evaluate(0) + PortalBuilder.D) < 1e-3f;   // off = the scene's value (100, or wherever the follow left it)
+            bool portalOn = clip != resting && Mathf.Abs(z.Evaluate(0) + PortalBuilder.D) < 1e-3f;   // off = the scene's value (100, or wherever the follow left it)
             var target = PortalBuildClips.Writable(clip, map);
             float end = Mathf.Max(z.keys[z.length - 1].time, 1f / 60f);
             void Put(Type type, string prop, float v) =>
