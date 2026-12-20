@@ -211,8 +211,11 @@ install (shared hair, for example), may still fade out; the log names them. To f
 and run **Tools > Echo Portals > Upgrade materials** once. If a file could come from several originals with the same
 name, Echo only upgrades it on the avatar it was installed on (with the same name as then); on other avatars the build
 copy just gets Dissolve turned off. If you swapped two such materials between parts yourself, check them after the
-upgrade; the backup has the old files. If an original is missing, the build turns off Dissolve only on the build copy. The menu command turns it off in the install files,
-keeps the other settings and lists the affected materials.
+upgrade; the backup has the old files.
+
+If an original is missing, the build turns off Dissolve only on the build copy. The menu command turns it off in the
+install files, keeps the other settings and lists the affected materials. Menu swap copies made from a material without
+its own file (their names end in `mem`) stay as they are in the install; the build turns off Dissolve on its copies.
 
 To return to 0.2.5 or older, switch the package back **before** you enter play mode or build again. Otherwise this
 version upgrades the restored files again. Keep the same install and **do not delete the locked shaders** the backups need.
