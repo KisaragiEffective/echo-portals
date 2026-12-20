@@ -82,6 +82,15 @@ ALCOM or VRChat Creator Companion (VCC).
 4. Install **Echo Portals** in your project's package manager in ALCOM or VCC. Update it there too.
 5. Install the shaders your avatar uses separately (Poiyomi, lilToon or both).
 
+## Install with the .unitypackage
+
+1. Add [VRCFury](https://vrcfury.com) to your project, and the shaders your avatar uses (Poiyomi, lilToon or both).
+2. Download `EchoPortals_v<version>.unitypackage` from the [latest release](https://github.com/NexRushVr/echo-portals/releases/latest).
+3. Drag it into Unity's Project window and import everything. To update, import the newer one the same way.
+   Your avatar installs in `Assets/EchoPortals/Generated` stay as they are.
+
+Installed through VCC or ALCOM? Update it there and don't import the `.unitypackage`.
+
 ## Install by copying the folder
 
 1. Back up your project (or commit it, if it's in git).
