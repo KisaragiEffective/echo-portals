@@ -353,6 +353,9 @@ public static class PortalLegacy
             for (int i = 0; i < Math.Min(now.Length, s.mats.Length); i++)
             {
                 if (!IsLegacy(now[i]) || l.slots.ContainsKey(now[i])) continue;
+                // a part can wear a file from another avatar's install (shared hair): only that install's own record knows its original
+                var of = WorkOf(AssetDatabase.GetAssetPath(now[i]));
+                if (of != null && of != work) continue;
                 l.worn.Add(AssetDatabase.GetAssetPath(now[i]));
                 if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[now[i]] = o;
             }
