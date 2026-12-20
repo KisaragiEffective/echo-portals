@@ -358,13 +358,15 @@ public static class PortalLegacy
         (rec.originals ?? (rec.originals = rec.skins.Where(s => s.mats != null).SelectMany(s => s.mats).Distinct().Select(Load)
             .Where(m => m && !IsLegacy(m)).Distinct().ToList())).Where(m => Fits(m, file)).ToList();
 
+    static bool Own(Record rec, Transform root) => (rec.avatar ?? "").Replace("(Clone)", "") == root.name.Replace("(Clone)", "");
+
     // Another avatar can wear an install file where the record has a different part. There a slot counts only if its original
     // is the one that fits the file's name (none fits = renamed since); several that fit can't be told apart. Compare avatar
     // names: after VRCFury's step the materials no longer show which install they came from.
     // On the install's own avatar the slot decides, unless slots were added or removed since (moved = the others shifted).
     static bool Unsure(Record rec, Transform root, string file, string slot, bool moved)
     {
-        bool own = (rec.avatar ?? "").Replace("(Clone)", "") == root.name.Replace("(Clone)", "");
+        bool own = Own(rec, root);
         if (own && !moved) return false;
         var named = Named(rec, file);
         if (own) return named.Count > 1;
@@ -721,7 +723,8 @@ public static class PortalLegacy
                         var stem = Path.GetFileNameWithoutExtension(file);
                         var made = RecordIn(l, work);
                         if (!source && made != null && Named(made, stem).Count > 1)
-                            throw new Skip($"several originals fit this name: run Upgrade materials on '{made.avatar}', or install Echo Portals again here");
+                            throw new Skip("several originals fit this name: " + (Own(made, root) ? "install Echo Portals again on this avatar"
+                                : $"run Upgrade materials on '{made.avatar}', or install Echo Portals again here"));
                         // "Body 2.mat" from "Body 1" only if no recorded original is called "Body 2" (a removed slot shifts the others)
                         bool matches = source ? Safe(source.name) == stem || Safe(source.name) == Regex.Replace(stem, @" [1-9][0-9]*\z", "")
                                                 || Fits(source, stem) && made != null && !Named(made, stem).Any(m => Safe(m.name) == stem)
