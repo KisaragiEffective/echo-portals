@@ -261,10 +261,10 @@ public static class PortalBuilder
     }
 
     // Keep the original public Poiyomi helpers available to editor scripts.
-    [Obsolete("0.2.5: the Poiyomi cut no longer uses Dissolve, so the material keeps its own Dissolve")]
+    [Obsolete("0.2.6: the Poiyomi cut no longer uses Dissolve, so the material keeps its own Dissolve")]
     public static string OwnDissolveWarning(IEnumerable<string> mats) => PortalPoiyomi.OwnDissolveWarning(mats);
     public static void KeepRenameSuffix(Material src, Material dst) => PortalPoiyomi.KeepRenameSuffix(src, dst);
-    [Obsolete("0.2.5: the Poiyomi cut no longer uses Dissolve (the build adds Echo's own cut to the locked shader)")]
+    [Obsolete("0.2.6: the Poiyomi cut no longer uses Dissolve (the build adds Echo's own cut to the locked shader)")]
     public static void Dissolve(Material c) => PortalPoiyomi.Dissolve(c);
 
     static void ReportUnsupported(StringBuilder report, SkinnedMeshRenderer skin)

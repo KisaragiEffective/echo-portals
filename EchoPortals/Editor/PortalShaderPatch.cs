@@ -303,8 +303,8 @@ public static class PortalShaderPatch
     // under this added 5x HDR fade would be
     const string EdgeGlow = "float3(0.02, 0.7, 1.0)";
 
-    // 0.2.4 and older took the material: the cut no longer reads anything from it
-    [Obsolete("0.2.5: the cut doesn't depend on the material; use PatchSource(src, out sites)")]
+    // 0.2.5 and older took the material: the cut no longer reads anything from it
+    [Obsolete("0.2.6: the cut doesn't depend on the material; use PatchSource(src, out sites)")]
     public static string PatchSource(string src, Material m, out int sites) => PatchSource(src, out sites);
 
     static readonly Dictionary<string, Shader> patchedShaders = new Dictionary<string, Shader>();
@@ -320,9 +320,9 @@ public static class PortalShaderPatch
         var srcPath = AssetDatabase.GetAssetPath(shader);
         if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
         var src = System.IO.File.ReadAllText(srcPath);
-        // the material swap step (90) upgrades every 0.2.4 cut copy it finds; one that arrives here came from a later tool
+        // the material swap step (90) upgrades every older cut copy it finds; one that arrives here came from a later tool
         if (PortalPoiyomi.LegacyCut(m))
-            throw new Exception($"material '{m.name}' is still cut by Poiyomi's Dissolve (made by Echo Portals 0.2.4 or older) and wasn't upgraded. " +
+            throw new Exception($"material '{m.name}' is still cut by Poiyomi's Dissolve (made by Echo Portals 0.2.5 or older) and wasn't upgraded. " +
                                 "Select the avatar and use Tools > Echo Portals > Upgrade materials, or remove Echo Portals and install it again.");
         if (src.Contains(CutMarker)) return shader;
         // VRCFury's SPS patch rewrote the vertex input: leave it alone (the cut itself only edits the fragment side)

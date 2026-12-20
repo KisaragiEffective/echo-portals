@@ -202,6 +202,7 @@ public sealed class PortalGuardBuild : IVRCSDKPreprocessAvatarCallback
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
         try { PortalLegacy.UpgradeInPlace(avatar, building: true); }
+        catch (PortalLegacy.RestoreFailed e) { PortalLog.Failed("install material upgrade", e); return false; }
         catch (Exception e) { Debug.LogWarning("[Echo Portals] Couldn't prepare or back up the install materials. Echo will try build copies later in the build. " + e.Message); }
         string problem;
         try { problem = PortalGuard.Problem(avatar); }

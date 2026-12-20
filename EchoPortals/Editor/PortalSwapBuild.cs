@@ -65,8 +65,8 @@ public static class PortalSwapBuild
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         if (!rig || !d) return "[Portal] swaps: no rig";
         PortalThry.ValidateIfPresent();
-        // an install from 0.2.4 or older: its Poiyomi copies are cut by Dissolve; give them their own values back first
-        // (same step: two callbacks at one order have no fixed order), so everything below sees 0.2.5 materials
+        // an install from 0.2.5 or older: its Poiyomi copies are cut by Dissolve; give them their own values back first
+        // (same step: two callbacks at one order have no fixed order), so everything below sees upgraded materials
         var legacy = PortalLegacy.UpgradeForBuild(avatar);
         if (legacy != null) { if (legacy.Contains("WARNING")) Debug.LogWarning(legacy); else Debug.Log(legacy); }
         string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root);

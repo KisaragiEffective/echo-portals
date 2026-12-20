@@ -72,7 +72,7 @@ public static class PortalCheck
                                    || b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
                 if (!interesting) continue;   // blendshapes are linked by VRCFury BlendShape Link
                 if (privateCurve(s, b)) continue;
-                // the avatar's own Poiyomi Dissolve: since 0.2.5 it isn't the cut any more, so it is mirrored like any other
+                // the avatar's own Poiyomi Dissolve: since 0.2.6 it isn't the cut any more, so it is mirrored like any other
                 if (b.propertyName.StartsWith("material.", StringComparison.Ordinal) && b.propertyName.IndexOf("Dissolve", StringComparison.Ordinal) >= 0)
                 {
                     // on a Poiyomi material (worn or swapped in), unless it is a lilToon property of the same body

@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.5-beta.1 (beta)**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB. Stable is v0.2.4, which fixed a bug in every earlier version: with Portal off, other players couldn't see you. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS.
+**Status: v0.2.6-beta.1 (beta)**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB. Includes the v0.2.5 fixes for the blue portal not cutting your own body and for the portal not switching off on some avatars with SPS. Stable is v0.2.5. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS.
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
@@ -54,7 +54,7 @@ This is still an early prototype. Back up your project before you install.
   should go through the portal. You can mix them, even on the same mesh. Tested with free Poiyomi Toon 10.0.29,
   Toon 9.3, Pro 10 and 11, and the [supported lilToon shaders](#about-liltoon).
 - A humanoid rig with Chest, Head and the index, middle and little finger bones mapped on both hands.
-- Poiyomi's own *Dissolve* effect keeps working with the portal (since 0.2.5 the cut is Echo's own code, not
+- Poiyomi's own *Dissolve* effect keeps working with the portal (since 0.2.6 the cut is Echo's own code, not
   Poiyomi's Dissolve). A dissolve animation also plays on the part coming out of the other ring.
 - **Modular Avatar** outfits: its *Mesh Settings* (bounds set on an outfit) move the outfit's meshes off the portal's
   frame during the build; Echo Portals puts them back right after Modular Avatar runs and says so in the build log.
@@ -80,6 +80,15 @@ ALCOM or VRChat Creator Companion (VCC).
 3. For betas, enable **Show pre-release packages**.
 4. Install **Echo Portals** in your project's package manager in ALCOM or VCC. Update it there too.
 5. Install the shaders your avatar uses separately (Poiyomi, lilToon or both).
+
+## Install with the .unitypackage
+
+1. Add [VRCFury](https://vrcfury.com) to your project, and the shaders your avatar uses (Poiyomi, lilToon or both).
+2. Download `EchoPortals_v<version>.unitypackage` from the [latest release](https://github.com/NexRushVr/echo-portals/releases/latest).
+3. Drag it into Unity's Project window and import everything. To update, import the newer one the same way.
+   Your avatar installs in `Assets/EchoPortals/Generated` stay as they are.
+
+Installed through VCC or ALCOM? Update it there and don't import the `.unitypackage`.
 
 ## Install by copying the folder
 
@@ -112,7 +121,7 @@ it saves `install-record.json` there, so it can be removed again.
    - menu toggles that don't reach the side that comes out;
    - materials a menu can show on a portal part without the cut;
    - your own Poiyomi Dissolve animations on portal parts (an INFO line: they play on the copy too);
-   - install files from 0.2.4 or older that still need the upgrade (a LEGACY line, see [Updating](#updating-from-024-or-older));
+   - install files from 0.2.5 or older that still need the upgrade (a LEGACY line, see [Updating](#updating-from-025-or-older));
    - clothing a menu can show that isn't set up for the portal;
    - toggles that would fight over the copy.
 
@@ -129,7 +138,7 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
   "off" from the scene, so that part would stay on. Put it back, or remove Echo Portals and install it again, and try
   things out with the menu in play mode;
 - your Poiyomi version's shader code isn't recognised (the build log names the program it couldn't cut);
-- a portal material from 0.2.4 or older reached the shader step without the upgrade (another tool added it late):
+- a portal material from 0.2.5 or older reached the shader step without the upgrade (another tool added it late):
   use **Tools > Echo Portals > Upgrade materials**;
 - a supported material fails to convert on a portal part or in a menu animation. Check the named slot and
   use a supported Poiyomi or lilToon material there.
@@ -147,7 +156,7 @@ get the cut on both sides without a reinstall.
 
 Your own clips, controllers and materials are never edited at build time. The build works on copies in
 `Assets/_PortalPatched`, a cache you can delete while Unity is closed. The one exception is Echo's own install
-materials from 0.2.4 or older, which the first build upgrades (see "Updating from 0.2.4 or older").
+materials from 0.2.5 or older, which the first build upgrades (see "Updating from 0.2.5 or older").
 The patched shaders are saved next to Poiyomi's own locked shaders.
 
 ## If play mode or the upload fails
@@ -187,9 +196,9 @@ it. These keep the portal's space instead, and the check lists them (LOCAL-SPACE
 SPS plug (VRCFury's SPS patch), tessellated and Lil Fur shaders, and a mesh whose original root bone an optimizer
 removed (the build log warns).
 
-### Updating from 0.2.4 or older
+### Updating from 0.2.5 or older
 
-Installs from 0.2.4 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's copies of your materials had their
+Installs from 0.2.5 or older cut Poiyomi with Poiyomi's own Dissolve, so Echo's copies of your materials had their
 Dissolve, render mode and render queue changed. The first build, including play mode, backs up those install files
 in a dated `EchoPortalsBackup-...` folder beside `Assets`, then restores their values from your originals before
 VRCFury records defaults. **The files stay upgraded even if the build fails later.** All avatars sharing those
@@ -202,14 +211,19 @@ the avatar in edit mode and run **Tools > Echo Portals > Upgrade materials** onc
 the build turns off Dissolve only on the build copy. The menu command turns it off in the install files,
 keeps the other settings and lists the affected materials.
 
-To undo the upgrade or return to 0.2.4, keep the same install and **do not delete the locked shaders**
-the backups need. Close Unity and save a separate copy of any later edits you want to keep. Copy the
-backed-up `.mat` files to their matching paths, starting with the newest backup and working back to the
-upgrade you want to undo. Keep the existing `.meta` files.
+To return to 0.2.5 or older, switch the package back **before** you enter play mode or build again. Otherwise this
+version upgrades the restored files again. Keep the same install and **do not delete the locked shaders** the backups need.
+
+1. Close Unity. Save a separate copy of any later material edits you want to keep.
+2. Installed through VCC or ALCOM: switch Echo Portals to the older version there. Installed with the `.unitypackage` or
+   copied folders: delete `Editor` and `Shaders` in `Assets/EchoPortals`. **Keep `Generated`.**
+3. Copy the backed-up `.mat` files to their matching paths, starting with the newest backup and working back to the first
+   one this version made. Keep the existing `.meta` files.
+4. Open Unity. If you deleted the two folders in step 2, import the older `.unitypackage` (or copy its folders in) now.
 
 Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
-uncut, as in 0.2.4: you keep them, the copy shows nothing there (the build log and the check name them). A Poiyomi body
-that Thry can't lock but that 0.2.4 cut with its Dissolve (for example Poiyomi 7.3 Patreon shaders) stops the install and
+uncut, as in older versions: you keep them, the copy shows nothing there (the build log and the check name them). A Poiyomi body
+that Thry can't lock but that 0.2.5 and older cut with its Dissolve (for example Poiyomi 7.3 Patreon shaders) stops the install and
 the build ("Thry can't lock ..."): switch it to Poiyomi Toon 8 or newer, or Pro.
 
 ## About lilToon

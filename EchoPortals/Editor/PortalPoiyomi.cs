@@ -29,7 +29,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     }
     public static void SetSide(Material m, bool copy) { m.SetOverrideTag(CutTag, copy ? CopySide : WearerSide); EditorUtility.SetDirty(m); }
 
-    // 0.2.4 and older: the cut was Poiyomi's own Dissolve (a negative spherical radius = ring-limited, which only Echo
+    // 0.2.5 and older: the cut was Poiyomi's own Dissolve (a negative spherical radius = ring-limited, which only Echo
     // sets). Migration only. A legacy copy that a later Echo tagged still counts: its dissolve still cuts.
     public static bool LegacyCut(Material m) => m && DissolveCut(m);
     static bool DissolveCut(Material m) =>
@@ -111,7 +111,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     // a Poiyomi body Echo can't cut although 0.2.4 did: never left uncut in silence (install refuses, the build stops)
     public static string CantLock(Material m) =>
         m && m.shader && !Locked(m) && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 && !PortalThry.CanLock(m.shader) && HasP2PDissolve(m)
-            ? $"Thry can't lock <{m.shader.name}> ('{m.name}'), so Echo Portals can't add its portal cut (0.2.4 cut it with Poiyomi's Dissolve). " +
+            ? $"Thry can't lock <{m.shader.name}> ('{m.name}'), so Echo Portals can't add its portal cut (0.2.5 and older cut it with Poiyomi's Dissolve). " +
               "Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 8 or newer, or Pro)"
             : null;
     public bool CanCut(Material unlocked, CutContext context)
@@ -286,9 +286,9 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     }
 }
 
-// Installs up to 0.2.4 made the Poiyomi cut out of Poiyomi's own Dissolve: Echo's copies of your materials had their
+// Installs up to 0.2.5 made the Poiyomi cut out of Poiyomi's own Dissolve: Echo's copies of your materials had their
 // Dissolve, render mode (opaque -> cutout) and queue changed, and the avatar's own Dissolve was gone on the portal parts.
-// 0.2.5 cuts with its own code, so those copies get these values back from your original materials (which Echo never
+// 0.2.6 cuts with its own code, so those copies get these values back from your original materials (which Echo never
 // changed). Upgrade the install before other builders record defaults. Use build copies for remaining legacy materials.
 public static class PortalLegacy
 {
@@ -508,7 +508,7 @@ public static class PortalLegacy
     }
 
     static string Summary(int restored, List<string> lost, string where) =>
-        $"[Portal] legacy upgrade: {restored} material(s) cut by Poiyomi's Dissolve (Echo Portals 0.2.4 or older) got their own Dissolve, render mode and queue back{where}" +
+        $"[Portal] legacy upgrade: {restored} material(s) cut by Poiyomi's Dissolve (Echo Portals 0.2.5 or older) got their own Dissolve, render mode and queue back{where}" +
         (lost.Count > 0 ? $"\nWARNING no original found for {lost.Count} of them, so their Dissolve is just switched off: {string.Join("; ", lost.Take(8))}" +
                           (lost.Count > 8 ? $" (+{lost.Count - 8} more)" : "") + ". Remove Echo Portals and install it again for the full fix." : "");
 
@@ -583,7 +583,7 @@ public static class PortalLegacy
     static bool WasSps(Material m) => m && m.shader && (m.shader.name.Contains("SPSPatched/") || m.HasProperty("_SPS_Bake"));
 
     static Exception SpsStop(Material legacy, string why) => new Exception(
-        $"'{legacy.name}' is an SPS plug material from Echo Portals 0.2.4 or older, and the build can't upgrade it without losing SPS ({why}). " +
+        $"'{legacy.name}' is an SPS plug material from Echo Portals 0.2.5 or older, and the build can't upgrade it without losing SPS ({why}). " +
         "Select the avatar, use Tools > Echo Portals > Upgrade materials (edit mode), then build again.");
 
     // VRCFury's SPS patcher: a class named SpsPatcher in a VF.* namespace (VF.Builder.Haptics up to about 1.1437,
@@ -647,6 +647,9 @@ public static class PortalLegacy
     sealed class Skip : Exception { public readonly string reason; public Skip(string reason) => this.reason = reason; }
 
     // Find installs by shared assets, even on a renamed clone. Resolve both sides before changing either one.
+    // an install file is neither upgraded nor back to its old state: the build must not go on with it
+    internal sealed class RestoreFailed : Exception { public RestoreFailed(string message) : base(message) { } }
+
     internal static string UpgradeInPlace(GameObject avatar, bool building)
     {
         var root = avatar.transform;
@@ -699,7 +702,7 @@ public static class PortalLegacy
                         if (rec == null || rec.skins.Any(s => s.mats != null && s.mats.Any(r => r != null && r.StartsWith(id, StringComparison.Ordinal))))
                             throw new Skip("can't verify this is an install copy");
                         if (EditorUtility.IsDirty(legacy) || !AssetDatabase.IsOpenForEdit(legacy) || new FileInfo(path).IsReadOnly)
-                            throw new Skip("read-only or has unsaved changes");
+                            throw new Skip("read-only or has unsaved changes: it may still fade out. Save the project, make the file writable and build again");
                         if (PortalPoiyomi.CantLock(legacy) != null) throw new Skip("Thry can't lock this shader: move this part to Poiyomi Toon 8 or newer, or Pro, then run Upgrade materials again");
                         if (building && WasSps(legacy)) throw new Skip("already patched for SPS");
                         var up = Restore(legacy, source, inPlace: true, building: building);
@@ -753,7 +756,7 @@ public static class PortalLegacy
         if (found == 0 && blocked.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
         var report = $"[Echo Portals] Upgraded {n} install material(s) in place.";
         if (n + errors > 0) report += $" Backup in project folder {backup}. Changes remain even if the build fails later." +
-            " Keep the locked shaders. To undo, close Unity and copy the backed-up .mat files to their matching paths, newest backup first.";
+            " Keep the locked shaders. To go back to an older Echo Portals, follow \"Updating from 0.2.5 or older\" in the README: switch the package first, then restore the backup.";
         if (missing.Count > 0) report += " Missing originals. Turned off Dissolve and kept other settings for " + string.Join(", ", missing.Distinct()) + ".";
         if (errors > 0) report += $" ERROR restoring {errors} material(s). See the Console for the backup files.";
         int skipped = found - n - errors;
@@ -762,6 +765,7 @@ public static class PortalLegacy
         if (renamed.Count > 0) report += " Materials with renamed properties may still fade out (" + string.Join(", ", renamed.Distinct()) +
             "). To fix them, select the avatar in edit mode and run Tools > Echo Portals > Upgrade materials once.";
         if (n < found || missing.Count > 0 || blocked.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
+        if (building && errors > 0) throw new RestoreFailed($"{errors} install material(s) couldn't be upgraded or restored. Restore them from {backup}, then build again.");
         return report;
     }
 
@@ -822,7 +826,7 @@ public static class PortalLegacy
         return n;
     }
 
-    [MenuItem("Tools/Echo Portals/Upgrade materials (installs from 0.2.4 or older)")]
+    [MenuItem("Tools/Echo Portals/Upgrade materials (installs from 0.2.5 or older)")]
     static void UpgradeMenu()
     {
         var go = Selection.activeGameObject;
