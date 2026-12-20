@@ -346,10 +346,10 @@ public static class PortalLegacy
     {
         var name = Safe(original.name);
         if (name == file) return true;
-        var f = Regex.Match(file, @"^(.*) (\d{1,9})\z");
+        var f = Regex.Match(file, @"^(.*) ([0-9]{1,9})\z");
         if (!f.Success) return false;
         if (name == f.Groups[1].Value) return true;
-        var o = Regex.Match(name, @"^(.*) (\d{1,9})\z");
+        var o = Regex.Match(name, @"^(.*) ([0-9]{1,9})\z");
         return o.Success && o.Groups[1].Value == f.Groups[1].Value && int.Parse(o.Groups[2].Value) < int.Parse(f.Groups[2].Value);
     }
 
@@ -362,7 +362,7 @@ public static class PortalLegacy
     // Another avatar can wear the file where the record has the other one. Compare names: after VRCFury's step the
     // materials no longer show which install they came from.
     static bool Unsure(Record rec, Transform root, string file) =>
-        rec.avatar != root.name.Replace("(Clone)", "").Trim() && Named(rec, file).Count > 1;
+        (rec.avatar ?? "").Replace("(Clone)", "") !=root.name.Replace("(Clone)", "") && Named(rec, file).Count > 1;
 
     // the record's slots on this avatar: what each portal body wears now -> what that slot had before install
     static void AddSlots(Lookup l, Transform root, string work)
@@ -715,7 +715,9 @@ public static class PortalLegacy
                         var made = RecordIn(l, work);
                         if (!source && made != null && Named(made, stem).Count > 1)
                             throw new Skip($"several originals have this name: run Upgrade materials on '{made.avatar}', or install Echo Portals again here");
-                        bool matches = source ? Fits(source, stem)
+                        // "Body 2.mat" from "Body 1" only if no recorded original is called "Body 2" (a removed slot shifts the others)
+                        bool matches = source ? Safe(source.name) == stem || Safe(source.name) == Regex.Replace(stem, @" [1-9][0-9]*\z", "")
+                                                || Fits(source, stem) && made != null && !Named(made, stem).Any(m => Safe(m.name) == stem)
                                               : l.worn.Contains(pair.Key);
                         if (!matches) throw new Skip("can't verify the install filename");
                     }
