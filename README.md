@@ -209,9 +209,9 @@ Check the log for skipped materials. Echo tries copies later in the build, inclu
 patched for SPS. Locked materials with renamed animated properties, and Echo materials you took from another avatar's
 install (shared hair, for example), may still fade out; the log names them. To fix them, select the avatar in edit mode
 and run **Tools > Echo Portals > Upgrade materials** once. If a file could come from several originals with the same
-name, Echo only upgrades it on the avatar it was installed on (with the same name as then). If you swapped two such
-materials between parts yourself, check them after the upgrade; the backup has the old files. If an original is missing,
-the build turns off Dissolve only on the build copy. The menu command turns it off in the install files,
+name, Echo only upgrades it on the avatar it was installed on (with the same name as then); on other avatars the build
+copy just gets Dissolve turned off. If you swapped two such materials between parts yourself, check them after the
+upgrade; the backup has the old files. If an original is missing, the build turns off Dissolve only on the build copy. The menu command turns it off in the install files,
 keeps the other settings and lists the affected materials.
 
 To return to 0.2.5 or older, switch the package back **before** you enter play mode or build again. Otherwise this

@@ -341,9 +341,17 @@ public static class PortalLegacy
     }
 
     // Can a file of that name be the copy of this original? Unity counts a taken name up from the number it already ends in
-    // ("Body 1" -> "Body 2.mat"), so the number proves nothing.
-    static bool Fits(Material original, string file) =>
-        Regex.Replace(Safe(original.name), @" \d+\z", "") == Regex.Replace(file, @" \d+\z", "");
+    // and never down: "Body 2.mat" can be from "Body", "Body 1" or "Body 2", "Body.mat" only from "Body".
+    static bool Fits(Material original, string file)
+    {
+        var name = Safe(original.name);
+        if (name == file) return true;
+        var f = Regex.Match(file, @"^(.*) (\d{1,9})\z");
+        if (!f.Success) return false;
+        if (name == f.Groups[1].Value) return true;
+        var o = Regex.Match(name, @"^(.*) (\d{1,9})\z");
+        return o.Success && o.Groups[1].Value == f.Groups[1].Value && int.Parse(o.Groups[2].Value) < int.Parse(f.Groups[2].Value);
+    }
 
     // the recorded originals a file of that name can come from
     static List<Material> Named(Record rec, string file) =>
@@ -705,7 +713,7 @@ public static class PortalLegacy
                     {
                         var stem = Path.GetFileNameWithoutExtension(file);
                         var made = RecordIn(l, work);
-                        if (!source && made != null && Unsure(made, root, stem))
+                        if (!source && made != null && Named(made, stem).Count > 1)
                             throw new Skip($"several originals have this name: run Upgrade materials on '{made.avatar}', or install Echo Portals again here");
                         bool matches = source ? Fits(source, stem)
                                               : l.worn.Contains(pair.Key);
