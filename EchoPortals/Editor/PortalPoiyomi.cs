@@ -361,10 +361,13 @@ public static class PortalLegacy
     // Another avatar can wear an install file where the record has a different part. There a slot counts only if its original
     // is the one that fits the file's name (none fits = renamed since); several that fit can't be told apart. Compare avatar
     // names: after VRCFury's step the materials no longer show which install they came from.
-    static bool Unsure(Record rec, Transform root, string file, string slot)
+    // On the install's own avatar the slot decides, unless slots were added or removed since (moved = the others shifted).
+    static bool Unsure(Record rec, Transform root, string file, string slot, bool moved)
     {
-        if ((rec.avatar ?? "").Replace("(Clone)", "") == root.name.Replace("(Clone)", "")) return false;
+        bool own = (rec.avatar ?? "").Replace("(Clone)", "") == root.name.Replace("(Clone)", "");
+        if (own && !moved) return false;
         var named = Named(rec, file);
+        if (own) return named.Count > 1;
         return named.Count > 1 || named.Count == 1 && Load(slot) != named[0];
     }
 
@@ -384,7 +387,7 @@ public static class PortalLegacy
                 // a part can wear a file from another avatar's install (shared hair): only that install's own record knows its original
                 var path = AssetDatabase.GetAssetPath(now[i]); var of = WorkOf(path);
                 if (of != null && of != work) continue;
-                if (Unsure(rec, root, of != null ? Path.GetFileNameWithoutExtension(path) : now[i].name, s.mats[i])) continue;
+                if (Unsure(rec, root, of != null ? Path.GetFileNameWithoutExtension(path) : now[i].name, s.mats[i], now.Length != s.mats.Length)) continue;
                 l.worn.Add(path);
                 if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[(work, now[i])] = o;
             }
@@ -718,7 +721,7 @@ public static class PortalLegacy
                         var stem = Path.GetFileNameWithoutExtension(file);
                         var made = RecordIn(l, work);
                         if (!source && made != null && Named(made, stem).Count > 1)
-                            throw new Skip($"several originals have this name: run Upgrade materials on '{made.avatar}', or install Echo Portals again here");
+                            throw new Skip($"several originals fit this name: run Upgrade materials on '{made.avatar}', or install Echo Portals again here");
                         // "Body 2.mat" from "Body 1" only if no recorded original is called "Body 2" (a removed slot shifts the others)
                         bool matches = source ? Safe(source.name) == stem || Safe(source.name) == Regex.Replace(stem, @" [1-9][0-9]*\z", "")
                                                 || Fits(source, stem) && made != null && !Named(made, stem).Any(m => Safe(m.name) == stem)
