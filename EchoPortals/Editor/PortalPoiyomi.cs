@@ -358,11 +358,15 @@ public static class PortalLegacy
         (rec.originals ?? (rec.originals = rec.skins.Where(s => s.mats != null).SelectMany(s => s.mats).Distinct().Select(Load)
             .Where(m => m && !IsLegacy(m)).Distinct().ToList())).Where(m => Fits(m, file)).ToList();
 
-    // Several originals fit the file's name: only its slot tells them apart, and only on the avatar the record was made on.
-    // Another avatar can wear the file where the record has the other one. Compare names: after VRCFury's step the
-    // materials no longer show which install they came from.
-    static bool Unsure(Record rec, Transform root, string file) =>
-        (rec.avatar ?? "").Replace("(Clone)", "") !=root.name.Replace("(Clone)", "") && Named(rec, file).Count > 1;
+    // Another avatar can wear an install file where the record has a different part. There a slot counts only if its original
+    // is the one that fits the file's name (none fits = renamed since); several that fit can't be told apart. Compare avatar
+    // names: after VRCFury's step the materials no longer show which install they came from.
+    static bool Unsure(Record rec, Transform root, string file, string slot)
+    {
+        if ((rec.avatar ?? "").Replace("(Clone)", "") == root.name.Replace("(Clone)", "")) return false;
+        var named = Named(rec, file);
+        return named.Count > 1 || named.Count == 1 && Load(slot) != named[0];
+    }
 
     // the record's slots on this avatar: what each portal body wears now -> what that slot had before install
     static void AddSlots(Lookup l, Transform root, string work)
@@ -380,7 +384,7 @@ public static class PortalLegacy
                 // a part can wear a file from another avatar's install (shared hair): only that install's own record knows its original
                 var path = AssetDatabase.GetAssetPath(now[i]); var of = WorkOf(path);
                 if (of != null && of != work) continue;
-                if (Unsure(rec, root, of != null ? Path.GetFileNameWithoutExtension(path) : now[i].name)) continue;
+                if (Unsure(rec, root, of != null ? Path.GetFileNameWithoutExtension(path) : now[i].name, s.mats[i])) continue;
                 l.worn.Add(path);
                 if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[(work, now[i])] = o;
             }
