@@ -208,7 +208,9 @@ upgrade replaces that with your original material's setting. The backup keeps yo
 Check the log for skipped materials. Echo tries copies later in the build, including for materials already
 patched for SPS. Locked materials with renamed animated properties, and Echo materials you took from another avatar's
 install (shared hair, for example), may still fade out; the log names them. To fix them, select the avatar in edit mode
-and run **Tools > Echo Portals > Upgrade materials** once. If an original is missing,
+and run **Tools > Echo Portals > Upgrade materials** once. If a file could come from several originals with the same
+name, Echo only upgrades it on the avatar it was installed on (with the same name as then). If you swapped two such
+materials between parts yourself, check them after the upgrade; the backup has the old files. If an original is missing,
 the build turns off Dissolve only on the build copy. The menu command turns it off in the install files,
 keeps the other settings and lists the affected materials.
 

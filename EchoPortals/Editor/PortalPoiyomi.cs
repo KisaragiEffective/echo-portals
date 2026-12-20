@@ -293,7 +293,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
 public static class PortalLegacy
 {
     [Serializable] class Skin { public string path; public string[] mats; public string rootBone; }
-    [Serializable] class Record { public string avatar; public List<Skin> skins = new List<Skin>(); }
+    [Serializable] class Record { public string avatar; public List<Skin> skins = new List<Skin>(); [NonSerialized] public List<Material> originals; }
 
     const string Folder = PortalPaths.BuildCache + "/Upgrade";
 
@@ -340,6 +340,22 @@ public static class PortalLegacy
         return matPath.StartsWith(PortalPaths.Generated + "/", StringComparison.Ordinal) && i > 0 ? matPath.Substring(0, i) : null;
     }
 
+    // Can a file of that name be the copy of this original? Unity counts a taken name up from the number it already ends in
+    // ("Body 1" -> "Body 2.mat"), so the number proves nothing.
+    static bool Fits(Material original, string file) =>
+        Regex.Replace(Safe(original.name), @" \d+\z", "") == Regex.Replace(file, @" \d+\z", "");
+
+    // the recorded originals a file of that name can come from
+    static List<Material> Named(Record rec, string file) =>
+        (rec.originals ?? (rec.originals = rec.skins.Where(s => s.mats != null).SelectMany(s => s.mats).Distinct().Select(Load)
+            .Where(m => m && !IsLegacy(m)).Distinct().ToList())).Where(m => Fits(m, file)).ToList();
+
+    // Several originals fit the file's name: only its slot tells them apart, and only on the avatar the record was made on.
+    // Another avatar can wear the file where the record has the other one. Compare names: after VRCFury's step the
+    // materials no longer show which install they came from.
+    static bool Unsure(Record rec, Transform root, string file) =>
+        rec.avatar != root.name.Replace("(Clone)", "").Trim() && Named(rec, file).Count > 1;
+
     // the record's slots on this avatar: what each portal body wears now -> what that slot had before install
     static void AddSlots(Lookup l, Transform root, string work)
     {
@@ -354,9 +370,10 @@ public static class PortalLegacy
             {
                 if (!IsLegacy(now[i]) || l.slots.ContainsKey((work, now[i]))) continue;
                 // a part can wear a file from another avatar's install (shared hair): only that install's own record knows its original
-                var of = WorkOf(AssetDatabase.GetAssetPath(now[i]));
+                var path = AssetDatabase.GetAssetPath(now[i]); var of = WorkOf(path);
                 if (of != null && of != work) continue;
-                l.worn.Add(AssetDatabase.GetAssetPath(now[i]));
+                if (Unsure(rec, root, of != null ? Path.GetFileNameWithoutExtension(path) : now[i].name)) continue;
+                l.worn.Add(path);
                 if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[(work, now[i])] = o;
             }
         }
@@ -431,9 +448,7 @@ public static class PortalLegacy
         if (l.slots.TryGetValue((work, legacy), out var o)) { how = "install record slot"; return o; }
         var rec = RecordIn(l, work);
         if (rec == null) { how = "no install record"; return null; }
-        var stem = System.Text.RegularExpressions.Regex.Replace(System.IO.Path.GetFileNameWithoutExtension(file), @" \d+$", "");
-        var named = rec.skins.Where(s => s.mats != null).SelectMany(s => s.mats).Distinct().Select(Load)
-            .Where(m => m && !IsLegacy(m) && (Safe(m.name) == stem || Safe(m.name) == System.IO.Path.GetFileNameWithoutExtension(file))).Distinct().ToList();
+        var named = Named(rec, System.IO.Path.GetFileNameWithoutExtension(file));
         if (named.Count == 1) { how = "install record, by name"; return named[0]; }
         how = named.Count == 0 ? "no recorded original of that name" : $"{named.Count} recorded originals of that name";
         return null;
@@ -662,7 +677,7 @@ public static class PortalLegacy
             .SelectMany(w => AssetDatabase.FindAssets("t:Material", new[] { w + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath))
             .Where(p => works.Contains(WorkOf(p))).Distinct().OrderBy(p => p, StringComparer.Ordinal)
             .GroupBy(WearerPath).Where(pair => pair.Key != null);
-        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var rerun = new List<string>();
+        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var rerun = new List<string>(); var wornSkipped = new List<string>();
         var failed = new HashSet<Material>();
         var prepared = new List<(string path, Material legacy, Material up, Material group, bool missing)>();
         int found = 0, n = 0, errors = 0;
@@ -689,7 +704,10 @@ public static class PortalLegacy
                     if (pair.Key == work + "/Mats/" + file)
                     {
                         var stem = Path.GetFileNameWithoutExtension(file);
-                        bool matches = source ? Safe(source.name) == stem || Safe(source.name) == Regex.Replace(stem, @" [1-9][0-9]*\z", "")
+                        var made = RecordIn(l, work);
+                        if (!source && made != null && Unsure(made, root, stem))
+                            throw new Skip($"several originals have this name: run Upgrade materials on '{made.avatar}', or install Echo Portals again here");
+                        bool matches = source ? Fits(source, stem)
                                               : l.worn.Contains(pair.Key);
                         if (!matches) throw new Skip("can't verify the install filename");
                     }
@@ -717,8 +735,8 @@ public static class PortalLegacy
                     if (group) failed.Add(group);
                     // another avatar's install file on a part its record doesn't know (shared hair)
                     if (e is RenamedProperties || e is OnlyByName && onAvatar.Contains(pair.Key)) rerun.Add(file);
-                    else if (e is OnlyByName) blocked.Add(file + " - its original is only known by name");
-                    else blocked.Add(file + " - " + ((e as Skip)?.reason ?? "couldn't prepare the material: " + e.Message));
+                    else (onAvatar.Contains(pair.Key) ? wornSkipped : blocked).Add(file + " - " + (e is OnlyByName
+                        ? "its original is only known by name" : (e as Skip)?.reason ?? "couldn't prepare the material: " + e.Message));
                 }
             }
 
@@ -758,7 +776,7 @@ public static class PortalLegacy
             }
         }
         finally { foreach (var item in prepared) UnityEngine.Object.DestroyImmediate(item.up); }
-        if (found == 0 && blocked.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
+        if (found == 0 && blocked.Count + wornSkipped.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
         var report = $"[Echo Portals] Upgraded {n} install material(s) in place.";
         if (n + errors > 0) report += $" Backup in project folder {backup}. Changes remain even if the build fails later." +
             " Keep the locked shaders. To go back to an older Echo Portals, follow \"Updating from 0.2.5 or older\" in the README: switch the package first, then restore the backup.";
@@ -766,10 +784,11 @@ public static class PortalLegacy
         if (errors > 0) report += $" ERROR restoring {errors} material(s). See the Console for the backup files.";
         int skipped = found - n - errors;
         if (skipped > 0) report += $" Skipped {skipped}. Echo will try build copies later in the build.";
+        if (wornSkipped.Count > 0) report += " On this avatar and may still fade out: " + string.Join(" | ", wornSkipped) + ".";
         if (blocked.Count > 0) report += " " + string.Join(" | ", blocked.Take(3));
         if (rerun.Count > 0) report += " These materials need the menu command and may still fade out (" + string.Join(", ", rerun.Distinct()) +
             "). To fix them, select the avatar in edit mode and run Tools > Echo Portals > Upgrade materials once.";
-        if (n < found || missing.Count > 0 || blocked.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
+        if (n < found || missing.Count > 0 || blocked.Count + wornSkipped.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
         if (building && errors > 0) throw new RestoreFailed($"{errors} install material(s) couldn't be upgraded or restored. Restore them from {backup}, then build again.");
         return report;
     }
