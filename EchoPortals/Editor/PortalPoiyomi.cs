@@ -311,8 +311,6 @@ public static class PortalLegacy
         public readonly Dictionary<string, Record> records = new Dictionary<string, Record>();
         public readonly Dictionary<(string work, Material copy), Material> slots = new Dictionary<(string, Material), Material>();   // copy on a slot of that install's record -> the slot's original
         public readonly HashSet<string> worn = new HashSet<string>();   // also when the recorded original is gone
-        public readonly Dictionary<string, (List<Material> mats, bool gone)> originals = new Dictionary<string, (List<Material>, bool)>();
-        public readonly Dictionary<string, bool> own = new Dictionary<string, bool>();
         string[] allMats;
         public string[] AllMaterialGuids => allMats ?? (allMats = AssetDatabase.FindAssets("t:Material"));
     }
@@ -342,41 +340,6 @@ public static class PortalLegacy
         return matPath.StartsWith(PortalPaths.Generated + "/", StringComparison.Ordinal) && i > 0 ? matPath.Substring(0, i) : null;
     }
 
-    // the different originals an install's record names; gone = at least one no longer loads
-    static (List<Material> mats, bool gone) Originals(Lookup l, string work)
-    {
-        if (l.originals.TryGetValue(work, out var known)) return known;
-        var refs = (RecordIn(l, work)?.skins ?? new List<Skin>()).Where(s => s.mats != null).SelectMany(s => s.mats).Where(r => !string.IsNullOrEmpty(r)).Distinct().ToList();
-        var loaded = refs.Select(Load).ToList();
-        return l.originals[work] = (loaded.Where(m => m && !IsLegacy(m)).Distinct().ToList(), loaded.Any(m => !m));
-    }
-
-    // "Body 2.mat" and "Body.mat" were made from an original named "Body" (or "Body 2")
-    static bool Fits(Material original, string file) =>
-        Safe(original.name) == file || Safe(original.name) == System.Text.RegularExpressions.Regex.Replace(file, @" \d+$", "");
-
-    // is this the avatar (or a renamed copy of it) the record was made on, not one that only shares some of its materials?
-    static bool Own(Lookup l, Transform root, string work)
-    {
-        if (l.own.TryGetValue(work, out var known)) return known;
-        var rec = RecordIn(l, work);
-        return l.own[work] = rec.avatar == root.name.Replace("(Clone)", "").Trim() || rec.skins.Count > 0 && rec.skins.All(s =>
-        {
-            var t = root.Find(s.path); var r = t ? t.GetComponent<SkinnedMeshRenderer>() : null;
-            return r && r.sharedMaterials.Select(m => WorkOf(AssetDatabase.GetAssetPath(m))).All(w => w == null || w == work);
-        });
-    }
-
-    // Is the original recorded for a slot really the one this file was made from? The slot alone doesn't prove it: another
-    // avatar can wear the file where the record has a different part.
-    static bool Certain(Lookup l, Transform root, string work, Material original, string file)
-    {
-        var (mats, gone) = Originals(l, work);
-        int named = mats.Count(m => Fits(m, file));
-        if (Own(l, root, work)) return Fits(original, file) || named == 0;   // named 0: the original was renamed since
-        return Fits(original, file) && named == 1 && !gone;
-    }
-
     // the record's slots on this avatar: what each portal body wears now -> what that slot had before install
     static void AddSlots(Lookup l, Transform root, string work)
     {
@@ -391,11 +354,10 @@ public static class PortalLegacy
             {
                 if (!IsLegacy(now[i]) || l.slots.ContainsKey((work, now[i]))) continue;
                 // a part can wear a file from another avatar's install (shared hair): only that install's own record knows its original
-                var path = AssetDatabase.GetAssetPath(now[i]); var of = WorkOf(path);
+                var of = WorkOf(AssetDatabase.GetAssetPath(now[i]));
                 if (of != null && of != work) continue;
-                l.worn.Add(path);
-                var file = of != null ? System.IO.Path.GetFileNameWithoutExtension(path) : now[i].name;   // build clones keep the file's name
-                if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o) && Certain(l, root, work, o, file)) l.slots[(work, now[i])] = o;
+                l.worn.Add(AssetDatabase.GetAssetPath(now[i]));
+                if (Load(s.mats[i]) is Material o && o != now[i] && !IsLegacy(o)) l.slots[(work, now[i])] = o;
             }
         }
     }
@@ -469,7 +431,9 @@ public static class PortalLegacy
         if (l.slots.TryGetValue((work, legacy), out var o)) { how = "install record slot"; return o; }
         var rec = RecordIn(l, work);
         if (rec == null) { how = "no install record"; return null; }
-        var named = Originals(l, work).mats.Where(m => Fits(m, System.IO.Path.GetFileNameWithoutExtension(file))).ToList();
+        var stem = System.Text.RegularExpressions.Regex.Replace(System.IO.Path.GetFileNameWithoutExtension(file), @" \d+$", "");
+        var named = rec.skins.Where(s => s.mats != null).SelectMany(s => s.mats).Distinct().Select(Load)
+            .Where(m => m && !IsLegacy(m) && (Safe(m.name) == stem || Safe(m.name) == System.IO.Path.GetFileNameWithoutExtension(file))).Distinct().ToList();
         if (named.Count == 1) { how = "install record, by name"; return named[0]; }
         how = named.Count == 0 ? "no recorded original of that name" : $"{named.Count} recorded originals of that name";
         return null;
@@ -698,7 +662,7 @@ public static class PortalLegacy
             .SelectMany(w => AssetDatabase.FindAssets("t:Material", new[] { w + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath))
             .Where(p => works.Contains(WorkOf(p))).Distinct().OrderBy(p => p, StringComparer.Ordinal)
             .GroupBy(WearerPath).Where(pair => pair.Key != null);
-        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var rerun = new List<string>(); var wornSkipped = new List<string>();
+        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var rerun = new List<string>();
         var failed = new HashSet<Material>();
         var prepared = new List<(string path, Material legacy, Material up, Material group, bool missing)>();
         int found = 0, n = 0, errors = 0;
@@ -753,8 +717,8 @@ public static class PortalLegacy
                     if (group) failed.Add(group);
                     // another avatar's install file on a part its record doesn't know (shared hair)
                     if (e is RenamedProperties || e is OnlyByName && onAvatar.Contains(pair.Key)) rerun.Add(file);
-                    else (onAvatar.Contains(pair.Key) ? wornSkipped : blocked).Add(file + " - " + (e is OnlyByName
-                        ? "its original is only known by name" : (e as Skip)?.reason ?? "couldn't prepare the material: " + e.Message));
+                    else if (e is OnlyByName) blocked.Add(file + " - its original is only known by name");
+                    else blocked.Add(file + " - " + ((e as Skip)?.reason ?? "couldn't prepare the material: " + e.Message));
                 }
             }
 
@@ -794,7 +758,7 @@ public static class PortalLegacy
             }
         }
         finally { foreach (var item in prepared) UnityEngine.Object.DestroyImmediate(item.up); }
-        if (found == 0 && blocked.Count + wornSkipped.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
+        if (found == 0 && blocked.Count == 0) return building ? null : "[Echo Portals] No install materials need upgrading.";
         var report = $"[Echo Portals] Upgraded {n} install material(s) in place.";
         if (n + errors > 0) report += $" Backup in project folder {backup}. Changes remain even if the build fails later." +
             " Keep the locked shaders. To go back to an older Echo Portals, follow \"Updating from 0.2.5 or older\" in the README: switch the package first, then restore the backup.";
@@ -802,11 +766,10 @@ public static class PortalLegacy
         if (errors > 0) report += $" ERROR restoring {errors} material(s). See the Console for the backup files.";
         int skipped = found - n - errors;
         if (skipped > 0) report += $" Skipped {skipped}. Echo will try build copies later in the build.";
-        if (wornSkipped.Count > 0) report += " On this avatar and may still fade out: " + string.Join(" | ", wornSkipped) + ".";
         if (blocked.Count > 0) report += " " + string.Join(" | ", blocked.Take(3));
         if (rerun.Count > 0) report += " These materials need the menu command and may still fade out (" + string.Join(", ", rerun.Distinct()) +
             "). To fix them, select the avatar in edit mode and run Tools > Echo Portals > Upgrade materials once.";
-        if (n < found || missing.Count > 0 || blocked.Count + wornSkipped.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
+        if (n < found || missing.Count > 0 || blocked.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
         if (building && errors > 0) throw new RestoreFailed($"{errors} install material(s) couldn't be upgraded or restored. Restore them from {backup}, then build again.");
         return report;
     }
