@@ -697,7 +697,7 @@ public static class PortalLegacy
                             throw new Skip("can't verify this is an install copy");
                         if (EditorUtility.IsDirty(legacy) || !AssetDatabase.IsOpenForEdit(legacy) || new FileInfo(path).IsReadOnly)
                             throw new Skip("read-only or has unsaved changes");
-                        if (PortalPoiyomi.CantLock(legacy) != null) throw new Skip("Thry can't lock this shader");
+                        if (PortalPoiyomi.CantLock(legacy) != null) throw new Skip("Thry can't lock this shader: move this part to Poiyomi Toon 8 or newer, or Pro, then run Upgrade materials again");
                         if (building && WasSps(legacy)) throw new Skip("already patched for SPS");
                         var up = Restore(legacy, source, inPlace: true, building: building);
                         prepared.Add((path, legacy, up, group, !source));
