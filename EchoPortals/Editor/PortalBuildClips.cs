@@ -148,7 +148,7 @@ public static class PortalBuildClips
         foreach (var n in m.GetPropertyNames(MaterialPropertyType.Texture).OrderBy(n => n))
         {
             var t = m.GetTexture(n);
-            var id = t ? (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out string tg, out long tl) && !string.IsNullOrEmpty(tg) ? tg + ":" + tl : t.name) : "-";
+            var id = TextureId(t);
             sb.Append('|').Append(n).Append('=').Append(id).Append('@').Append(m.GetTextureScale(n).ToString("R")).Append(m.GetTextureOffset(n).ToString("R"));
         }
         var tags = new SerializedObject(m).FindProperty("stringTagMap");
@@ -161,6 +161,31 @@ public static class PortalBuildClips
             }
         return sb.ToString();
     }
+
+    // A user's texture: its GUID. A texture a build tool writes fresh every build (VRCFury's or NDMF's temp folders, a texture
+    // compressor) gets a new GUID each time, so the same material got a new cache file on every build: identify it by its
+    // contents. If they can't be read, keep the GUID (never let two different textures look the same).
+    static string TextureId(Texture t)
+    {
+        if (!t) return "-";
+        bool known = AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out string tg, out long tl) && !string.IsNullOrEmpty(tg);
+        if (known && !Generated(t)) return tg + ":" + tl;
+        if (contents.TryGetValue(t, out var done) && done.Item1 == t.imageContentsHash) return done.Item2;
+        string id = known ? tg + ":" + tl : t.name;
+        var h = t.imageContentsHash;
+        if (h.isValid) id = $"{t.name}#{h}#{t.width}x{t.height}#{t.graphicsFormat}";
+        else if (t is Texture2D t2 && t2.isReadable)
+            try
+            {
+                using (var md5 = System.Security.Cryptography.MD5.Create())
+                    id = $"{t.name}#{string.Concat(md5.ComputeHash(t2.GetRawTextureData()).Select(b => b.ToString("x2")))}#{t.width}x{t.height}#{t.graphicsFormat}";
+            }
+            catch (Exception) { }
+        contents[t] = (h, id);
+        return id;
+    }
+    // per editor session; a texture whose contents hash changes is read again
+    static readonly Dictionary<Texture, (Hash128, string)> contents = new Dictionary<Texture, (Hash128, string)>();
 
     public static T Reuse<T>(T source, string path) where T : UnityEngine.Object
     {
