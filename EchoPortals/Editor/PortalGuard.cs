@@ -14,7 +14,9 @@ using VRC.SDKBase.Editor.BuildPipeline;
 //   FrameB on each copy) and rebuilds the animator in its own folder. Not supported yet.
 // - "off equals on": a part an Echo Portals menu toggle animates already sits at the toggle's ON value in the scene, so it
 //   stays that way with the toggle off (VRCFury takes each toggle's off values from the scene), e.g. a ring switched on or
-//   Freeze To World unticked on SpotA by hand. Only Echo Portals' own toggle clips are checked.
+//   Freeze To World unticked on SpotA by hand. Only Echo Portals' own toggle clips are checked. A part with two states
+//   (switched on/off, ticked/unticked, a 0/1 weight) is put back to off on the build copy with a warning (Repair); only
+//   other values (a position, a slider) still stop the build.
 // d4rk is read by reflection (type and settings names as in d4rk 4.5), so the project compiles without it.
 public static class PortalGuard
 {
@@ -243,20 +245,23 @@ public sealed class PortalGuardBuild : IVRCSDKPreprocessAvatarCallback
         try { PortalLegacy.UpgradeInPlace(avatar, building: true); }
         catch (PortalLegacy.RestoreFailed e) { PortalLog.Failed("install material upgrade", e); return false; }
         catch (Exception e) { Debug.LogWarning("[Echo Portals] Couldn't prepare or back up the install materials. Echo will try build copies later in the build. " + e.Message); }
-        try
-        {
-            var repaired = PortalGuard.Repair(avatar);
-            if (repaired.Count > 0)
-                Debug.LogWarning("[Echo Portals] These parts of Echo Portals menu toggles were left in their \"on\" state in the scene. " +
-                    "This build puts them back to \"off\" (your scene isn't changed), so the toggles still switch off:\n  - " + string.Join("\n  - ", repaired) +
-                    "\nTo stop seeing this, put them back in the scene, and try the portals out with the menu in play mode.");
-        }
+        var repaired = new List<string>();
+        try { repaired = PortalGuard.Repair(avatar); }
         catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check: couldn't put the portal parts back to off: " + e.Message); }
+        string done = repaired.Count == 0 ? "" : "These parts of Echo Portals menu toggles were left in their \"on\" state in the scene:\n  - " +
+            string.Join("\n  - ", repaired);
         string problem;
         try { problem = PortalGuard.Problem(avatar); }
-        catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check couldn't run: " + e.Message); return true; }
-        if (problem == null) return true;
-        PortalLog.Failed("pre-check", new Exception(problem));
+        catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check couldn't run: " + e.Message); problem = null; }
+        if (problem == null)
+        {
+            if (done.Length > 0)
+                Debug.LogWarning("[Echo Portals] " + done + "\nThis build puts them back to \"off\" (your scene isn't changed), so the toggles still " +
+                    "switch off. To stop seeing this, switch them back in the scene (or Remove Echo Portals and Install it again), and " +
+                    "try the portals out with the menu in play mode.");
+            return true;
+        }
+        PortalLog.Failed("pre-check", new Exception(problem + (done.Length > 0 ? "\nOnly the parts above stop the build. Echo put the following back to off on this build by itself. " + done : "")));
         return false;
     }
 }
