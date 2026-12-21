@@ -18,10 +18,16 @@ public static class PortalMergeArmature
     {
         twin = null;
         var merge = Find(src, root);
-        if (!merge) return false;
+        // not an outfit, or a Modular Avatar whose Merge Armature this code can't read: the caller keeps its own lookup
+        if (!merge || !Readable(merge.GetType()) || !Target(merge, root)) return false;   // (or one without a usable target)
         twin = Twin(src, merge, root);
         return true;
     }
+
+    static bool Readable(Type t) =>
+        t.GetProperty("mergeTargetObject", BindingFlags.Public | BindingFlags.Instance)?.PropertyType == typeof(GameObject)
+        && t.GetField("prefix", BindingFlags.Public | BindingFlags.Instance)?.FieldType == typeof(string)
+        && t.GetField("suffix", BindingFlags.Public | BindingFlags.Instance)?.FieldType == typeof(string);
 
     static Component Find(Transform t, Transform root)
     {

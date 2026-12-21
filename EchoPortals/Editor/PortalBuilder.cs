@@ -319,8 +319,12 @@ public static class PortalBuilder
     // copy of a skin bone under the copied skeleton. Bones under the avatar's hips mirror their path; bones of a separate
     // armature (vendor hair/props merged by VRCFury Armature Link at build) attach below the copy of the first ancestor that
     // shares a name with an avatar bone (e.g. their "Head"). null = no anchor found (caller falls back to Flip).
+    static readonly HashSet<Transform> resolving = new HashSet<Transform>();
+    static bool Follows(Transform copy, Transform src) =>
+        copy.GetComponent<VRCParentConstraint>() is VRCParentConstraint k && k.Sources.Count == 1 && k.Sources[0].SourceTransform == src;
     static Transform CopyBone(Transform src, Transform root, Transform hips, Transform hipsCopy, Dictionary<Transform, Transform> map, ref int created)
     {
+        bool outfitBone = false;
         if (!src || src == root || !src.IsChildOf(root)) return null;
         if (map.TryGetValue(src, out var done)) return done;
         if (src == hips) return map[src] = hipsCopy;
@@ -330,14 +334,17 @@ public static class PortalBuilder
             // same path, prefix and suffix taken off), never to some other bone that happens to share a name
             if (PortalMergeArmature.Resolve(src, root, out var merged))
             {
+                outfitBone = true;
+                if (merged && !resolving.Add(src)) return null;   // merge targets that lead back into each other
                 if (merged)
+                try
                 {
                     if (PortalMergeArmature.SamePose(src, merged)) return map[src] = CopyBone(merged, root, hips, hipsCopy, map, ref created);
                     // fitted (moved, turned or scaled against the avatar bone): Modular Avatar keeps it below that bone, so the
                     // copy gets its own bone below the avatar bone's copy, following it in local space
                     var under = CopyBone(merged, root, hips, hipsCopy, map, ref created);
                     if (!under) return null;
-                    var f = under.Cast<Transform>().FirstOrDefault(t => t.name == src.name && t.GetComponent<VRCParentConstraint>() is VRCParentConstraint k && k.Sources.Count == 1 && k.Sources[0].SourceTransform == src);
+                    var f = under.Cast<Transform>().FirstOrDefault(t => t.name == src.name && Follows(t, src));
                     if (!f)
                     {
                         f = Child(under, src.name);
@@ -348,6 +355,7 @@ public static class PortalBuilder
                     }
                     return map[src] = f;
                 }
+                finally { resolving.Remove(src); }
                 // an outfit-only bone: below the copy of its outfit parent (below)
             }
             else
@@ -358,7 +366,8 @@ public static class PortalBuilder
         }
         var parent = CopyBone(src.parent, root, hips, hipsCopy, map, ref created);
         if (!parent) return null;
-        var c = parent.Find(src.name);
+        // an outfit's own bone only reuses a copy that follows it (two outfits can have chains with the same names)
+        var c = outfitBone ? parent.Cast<Transform>().FirstOrDefault(t => t.name == src.name && Follows(t, src)) : parent.Find(src.name);
         if (!c)
         {
             c = Child(parent, src.name);
