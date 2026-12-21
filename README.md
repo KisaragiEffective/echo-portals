@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.6-beta.1 (beta)**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB. Includes the v0.2.5 fixes for the blue portal not cutting your own body and for the portal not switching off on some avatars with SPS. Those two fixes come to the stable version as v0.2.5. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS.
+**Status: v0.2.6-beta.2 (beta)**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. Includes the v0.2.5 fixes for the blue portal not cutting your own body and for the portal not switching off on some avatars with SPS. Those two fixes come to the stable version as v0.2.5. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use).
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
@@ -44,6 +44,23 @@ This is still an early prototype. Back up your project before you install.
 - **Menu:** Portal On, Place A, Place B, Reach, Size, Swap direction, Upright (keep the rings standing straight), Window,
   Arrows (show or hide the in/out arrows), Clone view; Exit 2..4 and Place B2..B4 if added; Clone 1 (Clone on, Place
   clone, Place its blue, Place its orange) if added; Full portaling if added.
+
+## Which version should I use?
+
+Find your setup. If a row says "broken" for the version you have, use a version where it says "works".
+
+| Your avatar | v0.2.4 (stable) | v0.2.6-beta.1 | v0.2.6-beta.2 |
+|---|---|---|---|
+| Outfit attached with Modular Avatar whose bones are renamed (prefix or suffix) or that has extra bones of its own | broken: the outfit stretches on the copy | broken | works |
+| Outfit attached with Modular Avatar whose bones were moved or scaled to fit | slightly off (about 2 cm) on the copy | slightly off | works after Remove + Install |
+| Marshmallow PB | broken: the copy's breasts fold into its chest | works | works |
+| SPS, with write defaults on | broken: menu toggles don't turn off | works | works |
+| Write defaults mixed on and off | broken: menu toggles don't turn off | works | works |
+| Poiyomi with your own Dissolve animations (fades, wipes) | broken: they stop working | works | works |
+| Blue ring cutting your own body after Portal Off and On | broken on some avatars | works | works |
+
+The Modular Avatar rows were tested in Unity on a Poiyomi avatar, with and without Marshmallow PB. Your setup isn't
+listed or doesn't work? Open an issue with the Console lines that start with `[Portal]`.
 
 ## Requirements
 
