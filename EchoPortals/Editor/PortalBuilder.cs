@@ -326,8 +326,35 @@ public static class PortalBuilder
         if (src == hips) return map[src] = hipsCopy;
         if (!src.IsChildOf(hips))
         {
-            var twin = hips.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == src.name);
-            if (twin) return map[src] = CopyBone(twin, root, hips, hipsCopy, map, ref created);
+            // a Modular Avatar outfit (Merge Armature): its bones go where Modular Avatar merges them (the avatar bone at the
+            // same path, prefix and suffix taken off), never to some other bone that happens to share a name
+            if (PortalMergeArmature.Resolve(src, root, out var merged))
+            {
+                if (merged)
+                {
+                    if (PortalMergeArmature.SamePose(src, merged)) return map[src] = CopyBone(merged, root, hips, hipsCopy, map, ref created);
+                    // fitted (moved, turned or scaled against the avatar bone): Modular Avatar keeps it below that bone, so the
+                    // copy gets its own bone below the avatar bone's copy, following it in local space
+                    var under = CopyBone(merged, root, hips, hipsCopy, map, ref created);
+                    if (!under) return null;
+                    var f = under.Cast<Transform>().FirstOrDefault(t => t.name == src.name && t.GetComponent<VRCParentConstraint>() is VRCParentConstraint k && k.Sources.Count == 1 && k.Sources[0].SourceTransform == src);
+                    if (!f)
+                    {
+                        f = Child(under, src.name);
+                        var m = merged.worldToLocalMatrix * src.localToWorldMatrix;
+                        f.localPosition = m.GetColumn(3); f.localRotation = m.rotation; f.localScale = m.lossyScale;
+                        Source(Add<VRCParentConstraint>(f, true), src);
+                        created++;
+                    }
+                    return map[src] = f;
+                }
+                // an outfit-only bone: below the copy of its outfit parent (below)
+            }
+            else
+            {
+                var twin = hips.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == src.name);
+                if (twin) return map[src] = CopyBone(twin, root, hips, hipsCopy, map, ref created);
+            }
         }
         var parent = CopyBone(src.parent, root, hips, hipsCopy, map, ref created);
         if (!parent) return null;

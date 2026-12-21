@@ -33,7 +33,8 @@ public static class PortalBoneParents
         // every copied skeleton, as the bone trim finds them: exits' Flip, clone exits' Flip, clone bodies' Body, Twin / Rev
         var skeletons = PortalExits.All(rig).Concat(PortalExits.Clones(rig)).Concat(PortalExits.FullParts(rig))
             .SelectMany(e => new[] { e.Find("Flip"), e.Find("Body") }).Where(f => f).ToList();
-        int moved = 0, made = 0, outside = 0;
+        int moved = 0, made = 0, outside = 0, rebound = 0, meshes = 0;
+        List<SkinnedMeshRenderer> bodies = null;
         HashSet<Transform> moving = null;
         var inserted = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var skeleton in skeletons)
@@ -86,10 +87,68 @@ public static class PortalBoneParents
                 c.localPosition = w.localPosition; c.localRotation = w.localRotation; c.localScale = w.localScale;
                 moved++;
             }
+
+            // each copy skin uses the copies of its wearer's bones. An outfit merged by Modular Avatar's Merge Armature that the
+            // installer couldn't place (before 0.2.6-beta.2: outfit bones with a prefix or suffix were left on the portal, an
+            // outfit-only chain went to any avatar bone with its name) is put right here, now that the bones are merged: a copy
+            // bone that isn't the copy of its wearer bone and doesn't sit where that copy would is swapped for it. A wearer whose
+            // build tool gave it a new mesh with other bind poses (Modular Avatar refits merged outfit bones that way) lends that
+            // mesh to its copy. Copies that already follow their wearers stay as they are.
+            var copies = skeleton.parent ? skeleton.parent.Find("Copy") : null;
+            if (!copies) continue;
+            var M = hipsCopy.localToWorldMatrix * hips.worldToLocalMatrix;
+            foreach (var kv in PortalBuilder.CopyPairs(copies, bodies ??= Bodies(root, rig), root))
+            {
+                SkinnedMeshRenderer w = kv.Key, c = kv.Value;
+                var wb = w.bones; var cb = c.bones;
+                if (wb.Length != cb.Length) continue;
+                bool changed = false;
+                for (int i = 0; i < wb.Length; i++)
+                {
+                    var b = wb[i];
+                    if (!b || !b.IsChildOf(hips) || b.IsChildOf(rig)) continue;
+                    if (copyOf.TryGetValue(b, out var have) && have == cb[i]) continue;
+                    if (cb[i] && cb[i] != skeleton && cb[i].IsChildOf(hipsCopy) && Near(M * b.localToWorldMatrix, cb[i].localToWorldMatrix)) continue;
+                    var want = Ensure(b);
+                    if (!want || want == cb[i]) continue;
+                    cb[i] = want; changed = true; rebound++;
+                }
+                if (changed) c.bones = cb;
+                var wm = w.sharedMesh; var cm = c.sharedMesh;
+                if (wm && cm && wm != cm && wm.vertexCount == cm.vertexCount && wm.bindposes.Length == cm.bindposes.Length
+                    && UnityEditor.AssetDatabase.Contains(cm) && !UnityEditor.AssetDatabase.Contains(wm) && !BindposesEqual(wm, cm))
+                { c.sharedMesh = wm; meshes++; }
+            }
         }
-        if (moved == 0 && made == 0) return null;
+        if (moved == 0 && made == 0 && rebound == 0 && meshes == 0) return null;
+        if (moved == 0 && made == 0)
+            return $"[Portal] bone parents: copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "");
         return $"[Portal] bone parents: a build tool changed your skeleton; {moved} copied bones moved to their bones' new parents, {made} bones in between copied ({string.Join(", ", inserted)})" +
+            (rebound > 0 || meshes > 0 ? $"; copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "") : "") +
             (outside > 0 ? $"; {outside} copied bones kept (their bones' parents are outside the hips)" : "");
+    }
+
+    // the wearer bodies (their root bone is portal A's frame)
+    static List<SkinnedMeshRenderer> Bodies(Transform root, Transform rig) => root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+        .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
+
+    // two bone poses that put a skin's vertices in the same place (0.5 mm, 0.05 deg, 0.1 % size)
+    static bool Near(Matrix4x4 a, Matrix4x4 b)
+    {
+        if (((Vector3)a.GetColumn(3) - (Vector3)b.GetColumn(3)).magnitude > 5e-4f) return false;
+        var q = Quaternion.Inverse(b.rotation) * a.rotation;
+        if (AngleDeg(q) > 0.05f) return false;
+        var s = (b.inverse * a).lossyScale;
+        return Mathf.Abs(s.x - 1) < 1e-3f && Mathf.Abs(s.y - 1) < 1e-3f && Mathf.Abs(s.z - 1) < 1e-3f;
+    }
+
+    static bool BindposesEqual(Mesh a, Mesh b)
+    {
+        var x = a.bindposes; var y = b.bindposes;
+        for (int i = 0; i < x.Length; i++)
+            for (int j = 0; j < 16; j++)
+                if (Mathf.Abs(x[i][j] - y[i][j]) > 1e-5f) return false;
+        return true;
     }
 
     static int Depth(Transform t) { int d = 0; for (var x = t; x; x = x.parent) d++; return d; }
