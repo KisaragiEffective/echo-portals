@@ -153,7 +153,17 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     // copy, never the user's material (play mode, or a material Thry skipped). Made once per build (the rest-pose step,
     // 99840, reads the locked source too; BeginBuild clears it).
     static readonly Dictionary<Material, Material> lockedCopies = new Dictionary<Material, Material>();
-    internal static void BeginBuild() => lockedCopies.Clear();
+    internal static void BeginBuild() { lockedCopies.Clear(); pathOwner.Clear(); }
+    // cache file -> the material it was saved for in this build. Two different materials can get the same key (equal values,
+    // generated textures named by their contents) but still need different files (another rest-pose shader): number the second.
+    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();
+    static string Claim(string stem, Material m)
+    {
+        var path = stem + ".mat";
+        for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != m; n++) path = $"{stem} {n}.mat";
+        pathOwner[path] = m;
+        return path;
+    }
     internal static Material LockedSource(Material m)
     {
         if (Locked(m)) return m;
@@ -165,7 +175,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         if (!PortalThry.CanLock(m.shader))
             throw new Exception($"Thry can't lock <{sh}> ('{m.name}'), so Echo Portals can't add its portal cut. Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 8 or newer, or Pro).");
         PortalPaths.Ensure(PortalPaths.BuildCache);
-        var src = PortalBuildClips.Reuse(m, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked).mat");
+        var src = PortalBuildClips.Reuse(m, Claim($"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked)", m));
         KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
         if (!PortalThry.Lock(src) || !Locked(src))
             throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
@@ -178,7 +188,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         var src = LockedSource(m);
         var shader = PortalShaderPatch.PatchedShader(src, PortalRestPose.Wants(m));
         if (shader == src.shader) return src;
-        var c = PortalBuildClips.Reuse(src, $"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}.mat");   // same file every build
+        var c = PortalBuildClips.Reuse(src, Claim($"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}", m));   // same file every build
         c.shader = shader;
         if (c.HasProperty(PortalShaderPatch.CopyProp))
         {
