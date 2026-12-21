@@ -170,21 +170,28 @@ public static class PortalBuildClips
         if (!t) return "-";
         bool known = AssetDatabase.TryGetGUIDAndLocalFileIdentifier(t, out string tg, out long tl) && !string.IsNullOrEmpty(tg);
         if (known && !Generated(t)) return tg + ":" + tl;
-        if (contents.TryGetValue(t, out var done) && done.Item1 == t.imageContentsHash) return done.Item2;
-        string id = known ? tg + ":" + tl : t.name;
         var h = t.imageContentsHash;
-        if (h.isValid) id = $"{t.name}#{h}#{t.width}x{t.height}#{t.graphicsFormat}";
+        if (h.isValid && contents.TryGetValue(t, out var done) && done.Item1 == h) return done.Item2;
+        string id = known ? tg + ":" + tl : t.name;
+        // the sampler settings belong to the identity too: two copies with the same pixels but other filtering or wrapping
+        // must not share a cache file
+        string look = $"#{t.width}x{t.height}#{t.graphicsFormat}#{t.filterMode}{t.anisoLevel}{t.wrapModeU}{t.wrapModeV}{t.wrapModeW}{t.mipMapBias:R}";
+        if (h.isValid) id = $"{t.name}#{h}{look}";
         else if (t is Texture2D t2 && t2.isReadable)
             try
             {
                 using (var md5 = System.Security.Cryptography.MD5.Create())
-                    id = $"{t.name}#{string.Concat(md5.ComputeHash(t2.GetRawTextureData()).Select(b => b.ToString("x2")))}#{t.width}x{t.height}#{t.graphicsFormat}";
+                    id = $"{t.name}#{string.Concat(md5.ComputeHash(t2.GetRawTextureData()).Select(b => b.ToString("x2")))}{look}";
             }
             catch (Exception) { }
-        contents[t] = (h, id);
+        if (h.isValid)   // only a valid hash shows a later pixel edit; without one, read the texture again every time
+        {
+            if (contents.Count > 4096) contents.Clear();   // drop entries of textures destroyed by earlier builds
+            contents[t] = (h, id);
+        }
         return id;
     }
-    // per editor session; a texture whose contents hash changes is read again
+    // per editor session, only for textures with a valid contents hash; a texture whose hash changes is read again
     static readonly Dictionary<Texture, (Hash128, string)> contents = new Dictionary<Texture, (Hash128, string)>();
 
     public static T Reuse<T>(T source, string path) where T : UnityEngine.Object
