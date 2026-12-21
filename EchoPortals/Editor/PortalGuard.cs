@@ -59,7 +59,11 @@ public static class PortalGuard
     // toggle clips (under PortalPaths.Generated). Toggles with other clips (made by the user) are skipped: one of those may
     // legitimately keep a part at the value it already has. Only constant clip values the editor can read back are compared
     // (sliders, material curves and swaps are skipped). unreadable = toggles whose VRCFury data couldn't be read.
-    public static List<string> StuckToggles(GameObject avatar, out List<string> unreadable)
+    public static List<string> StuckToggles(GameObject avatar, out List<string> unreadable) => StuckToggles(avatar, out unreadable, null);
+
+    // repaired != null: a part with only two states (on/off, ticked/unticked, a 0/1 weight) is put back to its off state on
+    // this object and listed there instead of in the result. Only ever on a build copy (see Repairable).
+    static List<string> StuckToggles(GameObject avatar, out List<string> unreadable, List<string> repaired)
     {
         var stuck = new List<string>();
         unreadable = new List<string>();
@@ -83,6 +87,7 @@ public static class PortalGuard
                     if (curve.keys.Any(k => Mathf.Abs(k.value - on) > 1e-4f)) continue;   // not a constant pose
                     if (!TryRead(avatar, b, out float now)) continue;
                     if (Mathf.Abs(now - on) > 1e-4f) continue;
+                    if (repaired != null && TrySetOff(avatar, b, on)) { repaired.Add($"'{name}': {Describe(b, on)}"); continue; }
                     stuck.Add($"'{name}': {Describe(b, on)}");
                 }
         }
@@ -108,6 +113,40 @@ public static class PortalGuard
             case SerializedPropertyType.Integer: value = p.intValue; return true;
             default: return false;
         }
+    }
+
+    // the build works on a copy: the upload's clone, or the play-mode instance (reset when play mode ends). Never the scene.
+    public static bool Repairable(GameObject avatar) =>
+        avatar && (Application.isPlaying || avatar.name.EndsWith("(Clone)", StringComparison.Ordinal)) && !EditorUtility.IsPersistent(avatar);
+
+    // Echo's parts left in their "on" state in the scene, put back to "off" on the build copy. Returns what was put back.
+    public static List<string> Repair(GameObject avatar)
+    {
+        var repaired = new List<string>();
+        if (!Repairable(avatar)) return repaired;
+        StuckToggles(avatar, out _, repaired);
+        return repaired;
+    }
+
+    // off = the other of exactly two states; anything else (a position, a slider) is left alone and still stops the build
+    static bool TrySetOff(GameObject avatar, EditorCurveBinding b, float on)
+    {
+        bool zeroOne = Mathf.Abs(on) < 1e-4f || Mathf.Abs(on - 1) < 1e-4f;
+        if (!zeroOne) return false;
+        var t = string.IsNullOrEmpty(b.path) ? avatar.transform : avatar.transform.Find(b.path);
+        if (!t) return false;
+        if (b.type == typeof(GameObject) && b.propertyName == "m_IsActive") { t.gameObject.SetActive(on < 0.5f); return true; }
+        if (!typeof(Component).IsAssignableFrom(b.type)) return false;
+        var comp = t.GetComponent(b.type);
+        if (!comp) return false;
+        var so = new SerializedObject(comp);
+        var p = so.FindProperty(b.propertyName);
+        if (p == null) return false;
+        if (p.propertyType == SerializedPropertyType.Boolean) p.boolValue = on < 0.5f;
+        else if (p.propertyType == SerializedPropertyType.Float && b.propertyName.EndsWith("Weight", StringComparison.Ordinal)) p.floatValue = on < 0.5f ? 1 : 0;
+        else return false;
+        so.ApplyModifiedPropertiesWithoutUndo();
+        return true;
     }
 
     // the toggle's animation clips; null = its VRCFury data couldn't be read
@@ -204,6 +243,15 @@ public sealed class PortalGuardBuild : IVRCSDKPreprocessAvatarCallback
         try { PortalLegacy.UpgradeInPlace(avatar, building: true); }
         catch (PortalLegacy.RestoreFailed e) { PortalLog.Failed("install material upgrade", e); return false; }
         catch (Exception e) { Debug.LogWarning("[Echo Portals] Couldn't prepare or back up the install materials. Echo will try build copies later in the build. " + e.Message); }
+        try
+        {
+            var repaired = PortalGuard.Repair(avatar);
+            if (repaired.Count > 0)
+                Debug.LogWarning("[Echo Portals] These parts of Echo Portals menu toggles were left in their \"on\" state in the scene. " +
+                    "This build puts them back to \"off\" (your scene isn't changed), so the toggles still switch off:\n  - " + string.Join("\n  - ", repaired) +
+                    "\nTo stop seeing this, put them back in the scene, and try the portals out with the menu in play mode.");
+        }
+        catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check: couldn't put the portal parts back to off: " + e.Message); }
         string problem;
         try { problem = PortalGuard.Problem(avatar); }
         catch (Exception e) { Debug.LogWarning("[Echo Portals] pre-check couldn't run: " + e.Message); return true; }
