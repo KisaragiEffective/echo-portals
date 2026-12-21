@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.6-beta.2 (beta)**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. Includes the v0.2.5 fixes for the blue portal not cutting your own body and for the portal not switching off on some avatars with SPS. Those two fixes come to the stable version as v0.2.5. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use).
+**Status: v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
@@ -47,20 +47,40 @@ This is still an early prototype. Back up your project before you install.
 
 ## Which version should I use?
 
-Find your setup. If a row says "broken" for the version you have, use a version where it says "works".
+Find your setup. "Works" means it passed our tests in Unity. In VRChat itself, only the Marshmallow PB fix has been tested
+so far.
 
-| Your avatar | v0.2.4 (stable) | v0.2.6-beta.1 | v0.2.6-beta.2 |
-|---|---|---|---|
-| Outfit attached with Modular Avatar whose bones are renamed (prefix or suffix) or that has extra bones of its own | broken: the outfit stretches on the copy | broken | works |
-| Outfit attached with Modular Avatar whose bones were moved or scaled to fit | slightly off (about 2 cm) on the copy | slightly off | works after Remove + Install |
-| Marshmallow PB | broken: the copy's breasts fold into its chest | works | works |
-| SPS, with write defaults on | broken: menu toggles don't turn off | works | works |
-| Write defaults mixed on and off | broken: menu toggles don't turn off | works | works |
-| Poiyomi with your own Dissolve animations (fades, wipes) | broken: they stop working | works | works |
-| Blue ring cutting your own body after Portal Off and On | broken on some avatars | works | works |
+| Your avatar | v0.2.4 | v0.2.6 |
+|---|---|---|
+| Outfit attached with Modular Avatar whose bones are renamed (prefix or suffix) | broken: the outfit stretches on the copy | works |
+| Outfit attached with Modular Avatar that has extra bones of its own | can sit far off on the copy, mostly when an extra bone shares a name with one of your avatar's bones | works (if an extra bone shares a name with one of your avatar's bones: after Remove + Install) |
+| Outfit attached with Modular Avatar whose bones were moved or scaled to fit | slightly off (about 2 cm) on the copy | works after Remove + Install |
+| Marshmallow PB | broken: the copy's breasts fold into its chest | works |
+| SPS, with write defaults on | broken: Echo's menu toggles, and sometimes your own, don't turn off | works |
+| Write defaults mixed on and off | broken: Echo's menu toggles don't turn off | works in the setups we tested; if Echo warns about toggles it can't cover, follow the warning |
+| Poiyomi with your own Dissolve animations (fades, wipes) | broken: they stop working | works |
+| Blue ring cutting your own body after Portal Off and On | broken on some avatars | works |
 
-The Modular Avatar rows were tested in Unity on a Poiyomi avatar, with and without Marshmallow PB. Your setup isn't
-listed or doesn't work? Open an issue with the Console lines that start with `[Portal]`.
+**Remove + Install**
+
+1. Back up your project. Save any renderer, material or VRCFury Full Controller changes you made since installing Echo.
+   Remove restores the recorded renderer settings and material and controller assignments. Reapply any changes you want
+   to keep after Remove, before Install.
+2. Check that the avatar has the same name as when you installed Echo. If it was renamed, name it back first.
+   Otherwise Remove can't find its record and doesn't put the materials back.
+3. Select the avatar and run *Tools > Echo Portals > Remove from selected avatar*, then *Install on selected avatar*.
+4. If you had extra exits, the clone or full portaling, add them again. Then build and upload.
+
+On fitted outfits this can add many constraints: one shirt in our test added about 230 per body copy. An avatar with
+extra exits or the clone could go over VRChat's limit of 2,000. The build then stops and says so; remove an extra exit
+or the clone.
+
+The Modular Avatar rows were tested with Modular Avatar 1.18.7 on Poiyomi and lilToon avatars, with and without
+Marshmallow PB (simulated on lilToon). Outfit still stretched after a new build? Do Remove + Install.
+See [STATUS.md](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md) for what was tested where.
+
+Your setup isn't listed or doesn't work? Open an issue with the
+Console lines that start with `[Portal]` or `[Echo Portals]`, with private names and folder paths taken out.
 
 ## Requirements
 
@@ -94,9 +114,8 @@ ALCOM or VRChat Creator Companion (VCC).
 
 1. Add the [VRCFury listing](https://vcc.vrcfury.com) first.
 2. Add the NexRush listing at <https://nexrushvr.github.io/vpm/index.json>.
-3. For betas, enable **Show pre-release packages**.
-4. Install **Echo Portals** in your project's package manager in ALCOM or VCC. Update it there too.
-5. Install the shaders your avatar uses separately (Poiyomi, lilToon or both).
+3. Install **Echo Portals** in your project's package manager in ALCOM or VCC. Update it there too.
+4. Install the shaders your avatar uses separately (Poiyomi, lilToon or both).
 
 ## Install with the .unitypackage
 
@@ -150,10 +169,9 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
 - d4rk Avatar Optimizer is set to optimize the avatar (see Requirements);
 - none of the avatar's meshes is a portal part (nothing could be cut at install, or a prefab revert / re-imported
   avatar undid it): remove Echo Portals from the avatar and install it again;
-- a part a portal menu toggle animates is already switched the way the toggle sets it when on, because it was changed
-  by hand in the scene (a ring switched on, *Freeze To World* unticked on SpotA or SpotB): VRCFury takes each toggle's
-  "off" from the scene, so that part would stay on. Put it back, or remove Echo Portals and install it again, and try
-  things out with the menu in play mode;
+- a portal part was changed by hand in the scene in a way Echo can't safely reset, such as a portal frame left at its Portal On position: put it
+  back, or remove Echo Portals and install it again. Parts that are only on or off (a ring left switched on, *Freeze To
+  World* unticked) are reset on the build copy, with a warning;
 - your Poiyomi version's shader code isn't recognised (the build log names the program it couldn't cut);
 - a portal material from 0.2.5 or older reached the shader step without the upgrade (another tool added it late):
   use **Tools > Echo Portals > Upgrade materials**;
@@ -169,7 +187,8 @@ starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens
 Echo converts material swaps in VRCFury Full Controllers when you install it. At build time, it also
 checks the resting materials and swaps from VRCFury toggles, your FX layer and other tools. If a menu
 changes your hair colour, the part coming out changes too. Supported Poiyomi and lilToon materials
-get the cut on both sides without a reinstall.
+get the cut on both sides without a reinstall. On an SPS plug, a plain Poiyomi material swapped in by a menu can remain
+uncut without a warning. Reinstalling alone may not fix this. Check every swap in play mode before uploading.
 
 Your own clips, controllers and materials are never edited at build time. The build works on copies in
 `Assets/_PortalPatched`, a cache you can delete while Unity is closed. The one exception is Echo's own install
@@ -184,12 +203,14 @@ Poiyomi versions, plus the lilToon version on avatars that use it. It records th
 each body uses, which ones it can't cut, every Echo Portals step and every error during the build with its
 full stack trace, including errors from other tools. **Tools > Echo Portals > Open the last build log** shows the file. When you ask for help, attach that
 file: it has your project's object and file names and the folder your project is in (which can include your Windows
-user name), nothing from your accounts.
+user name), nothing from your accounts. Take those out before you post it in public.
 
 ## Remove
 
 Choose **Tools > Echo Portals > Remove from selected avatar**. It puts every renderer and VRCFury Full Controller
-back the way the install record says, and deletes the portal rig. The files in
+back the way the install record says, and deletes the portal rig. Remove restores the
+recorded renderer settings and material and controller assignments. It finds the record by the avatar's name: if you
+renamed the avatar, name it back first. The files in
 `Assets/EchoPortals/Generated/<avatar name>` stay. Delete that folder yourself if you don't install again
 (installing again without deleting it works, but leaves numbered material copies behind).
 
@@ -202,7 +223,7 @@ This repo contains no Poiyomi files. When you upload (or enter play mode), a bui
 locked copies of your shaders that Poiyomi's own optimizer makes: the same cut as on lilToon, at the start of every
 pass (lit, pixel lights, outline and shadows), with a thin cyan glow at the ring. Your Poiyomi install itself never
 changes, and Echo no longer changes your Poiyomi materials' Dissolve, render mode or render queue. Tested with locked
-Poiyomi Toon 9.x and 10, and Pro 10 and 11. Echo Portals is not affiliated with Poiyomi.
+Poiyomi Toon 9.3 and 10, and Pro 10 and 11. Echo Portals is not affiliated with Poiyomi.
 
 In edit mode the Poiyomi parts aren't cut (nothing is locked yet); enter play mode to see the cut.
 
@@ -255,7 +276,7 @@ version upgrades the restored files again. Keep the same install and **do not de
 Poiyomi extras that Thry can't lock (Fake Shadow, StencilInvis, MasterScanner) stay
 uncut, as in older versions: you keep them, the copy shows nothing there (the build log and the check name them). A Poiyomi body
 that Thry can't lock but that 0.2.5 and older cut with its Dissolve (for example Poiyomi 7.3 Patreon shaders) stops the install and
-the build ("Thry can't lock ..."): switch it to Poiyomi Toon 8 or newer, or Pro.
+the build ("Thry can't lock ..."): switch it to Poiyomi Toon 9.3 or newer, or Pro 10 or newer.
 
 ## About lilToon
 
@@ -284,7 +305,8 @@ Every extra orange exit is one more full body copy, and the clone is two. Each c
 that can move (about 330 on the test avatar). VRChat allows 2,000 constraints per avatar, so the installer allows
 5 body copies in all (the first orange ring and each extra exit are one, the clone is two, full portaling is one),
 for example 3 orange rings and the clone: 1,821 on the test avatar. The Planner shows these numbers for your own
-avatar before you add anything. If a build would still go over VRChat's constraint or contact limit, it stops with
+avatar before you add anything. A Modular Avatar outfit whose bones were moved or scaled to fit needs one more
+constraint for each of those bones, per copy. If a build would still go over VRChat's constraint or contact limit, it stops with
 a `[Portal]` error. Extra exits, the clone and full portaling cost little at runtime while they're switched off,
 but they still count toward the performance rank.
 
