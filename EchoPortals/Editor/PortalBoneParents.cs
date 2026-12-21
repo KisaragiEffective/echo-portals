@@ -103,8 +103,10 @@ public static class PortalBoneParents
                 if (wb.Length != cb.Length || !cb.Contains(skeleton)) continue;
                 var wm = w.sharedMesh; var cm = c.sharedMesh;
                 bool sameMesh = wm && wm == cm;
+                // a build tool's new mesh for the wearer (Modular Avatar / NDMF keep it in their generated assets): same vertices,
+                // same bone slots
                 bool refit = !sameMesh && wm && cm && wm.vertexCount == cm.vertexCount && wm.bindposes.Length == cm.bindposes.Length
-                    && UnityEditor.AssetDatabase.Contains(cm) && !UnityEditor.AssetDatabase.Contains(wm);
+                    && wm.blendShapeCount == cm.blendShapeCount;
                 if (!sameMesh && !refit) continue;
                 int n = 0;
                 for (int i = 0; i < wb.Length; i++)
