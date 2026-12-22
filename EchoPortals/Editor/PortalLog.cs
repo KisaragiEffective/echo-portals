@@ -13,7 +13,7 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // Logs/EchoPortals/last-build.txt with the question: it holds no account data, only your project's names and versions.
 public static class PortalLog
 {
-    public const string ToolVersion = "0.2.7";
+    public const string ToolVersion = "0.2.8";
     static string file;
     static int errors;
     static bool pointed;
@@ -60,6 +60,9 @@ public static class PortalLog
             Write($"portal bodies {bodies.Count}: {string.Join(", ", bodies.Select(b => b.name))}");
             foreach (var g in bodies.SelectMany(b => b.sharedMaterials).Where(m => m).GroupBy(m => m.shader ? m.shader.name : "(no shader)"))
                 Write($"  shader '{g.Key}' on {g.Count()} slot(s){PortalShaders.Describe(g.First())}");
+            foreach (var part in PortalRigid.Selected(rig))
+                Write($"rigid part selected '{AnimationUtility.CalculateTransformPath(part.transform, avatar.transform)}': " +
+                    string.Join(", ", part.sharedMaterials.Select(m => m && m.shader ? m.shader.name : "(missing)")));
             int empty = bodies.Sum(b => b.sharedMaterials.Count(m => !m));
             if (empty > 0) Write($"  {empty} empty material slot(s)");
         }

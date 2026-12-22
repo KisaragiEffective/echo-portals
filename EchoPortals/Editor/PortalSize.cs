@@ -26,7 +26,7 @@ public static class PortalSize
     }
 
     // After the mirror and the write-defaults repair: one always-playing state, writing only the scale on every
-    // frame-rooted renderer. Appending it leaves the avatar's layer numbers and its own ScaleFactor users alone.
+    // frame-rooted renderer. Adding it at the end leaves the avatar's layer numbers and its own ScaleFactor users alone.
     internal static void ScaleCut(VRCAvatarDescriptor avatar, List<string> bodies)
     {
         const string param = "ScaleFactor", layer = "Echo Portals avatar scale";
@@ -76,7 +76,7 @@ public static class PortalSize
         state.motion = tree;
         state.writeDefaultValues = PortalSps.WriteDefaults(fx);   // like the avatar's other layers
         sm.defaultState = state;
-        fx.AddLayer(new AnimatorControllerLayer { name = layer, stateMachine = sm, defaultWeight = 1 });
+        PortalBuildBounds.AddLayer(avatar, fx, new AnimatorControllerLayer { name = layer, stateMachine = sm, defaultWeight = 1 });
         EditorUtility.SetDirty(fx);
     }
 

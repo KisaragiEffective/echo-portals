@@ -19,6 +19,10 @@ public class PortalPlanner : EditorWindow
     GameObject avatar;
     int exits = 1; bool clone, full;
     bool planLoaded;
+    PortalRigid rigid;
+    bool refreshRigid;
+    void OnHierarchyChange() { refreshRigid = true; Repaint(); }
+    void OnFocus() { refreshRigid = true; }
     Vector2 scroll;
 
     [MenuItem("Tools/Echo Portals/Planner (what fits, what it costs)")]
@@ -34,6 +38,7 @@ public class PortalPlanner : EditorWindow
         public int bodyCopies;
         public int constraints, contacts, skins, slots, tris;
         public int portalSkins, portalSlots, portalTris, perCopyConstraints;
+        public int optional, skipped;
         public bool sps;
         public int fullContacts;   // the way back on THIS avatar: the orange sensor + a probe on each probed bone it has
         // the last test or upload build of this avatar (EditorPrefs, written by PortalBuildBounds)
@@ -48,7 +53,7 @@ public class PortalPlanner : EditorWindow
         return $"EchoPortals.LastBuild.{Application.dataPath.GetHashCode():x8}.{id}";
     }
 
-    static int Tris(Mesh m) { if (!m) return 0; int n = 0; for (int i = 0; i < m.subMeshCount; i++) n += (int)m.GetIndexCount(i) / 3; return n; }
+    internal static int Tris(Mesh m) { if (!m) return 0; int n = 0; for (int i = 0; i < m.subMeshCount; i++) n += (int)m.GetIndexCount(i) / 3; return n; }
 
     public static Now Measure(GameObject root)
     {
@@ -70,9 +75,12 @@ public class PortalPlanner : EditorWindow
         n.portalSkins = wearer.Count; n.portalSlots = wearer.Sum(s => s.sharedMaterials.Length); n.portalTris = wearer.Sum(s => Tris(s.sharedMesh));
         var flip = n.rig.Find("PortalB/Flip");
         n.perCopyConstraints = flip ? flip.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length : 0;
+        // Remove the last build's rigid constraints before adding the current selection's estimate.
         var rec = EditorPrefs.GetString(BuildKey(root), "").Split('|');
         if (rec.Length >= 6 && int.TryParse(rec[0], out var bc) && int.TryParse(rec[1], out var bk) && int.TryParse(rec[2], out var be) && int.TryParse(rec[3], out var bx))
-        { n.built = true; n.builtConstraints = bc; n.builtContacts = bk; n.builtCopies = be; int.TryParse(rec[4], out n.builtFullContacts); n.builtFull = n.builtFullContacts > 0; n.builtAt = rec[5]; }
+        { n.built = true; n.builtConstraints = bc - bx; n.builtContacts = bk; n.builtCopies = be; int.TryParse(rec[4], out n.builtFullContacts); n.builtFull = n.builtFullContacts > 0; n.builtAt = rec[5]; }
+        if (n.built && rec.Length > 6 && int.TryParse(rec[6], out n.optional)) n.builtConstraints -= n.optional;
+        if (n.built && rec.Length > 7) int.TryParse(rec[7], out n.skipped);
         return n;
     }
 
@@ -140,7 +148,7 @@ public class PortalPlanner : EditorWindow
         if (!avatar && sel) { avatar = sel.gameObject; planLoaded = false; }
         var picked = (GameObject)EditorGUILayout.ObjectField("Avatar", avatar, typeof(GameObject), true);
         if (picked != avatar) { avatar = picked; planLoaded = false; }
-        if (!avatar || !avatar.GetComponent<VRCAvatarDescriptor>())
+        if (!avatar || EditorUtility.IsPersistent(avatar) || !avatar.GetComponent<VRCAvatarDescriptor>())
         {
             EditorGUILayout.HelpBox("Drag your avatar (the object with the VRC Avatar Descriptor) from the scene into the box above.", MessageType.Info);
             EditorGUILayout.EndScrollView(); return;
@@ -158,7 +166,7 @@ public class PortalPlanner : EditorWindow
                 Run(() => PortalInstaller.Install(avatar));
             EditorGUILayout.EndScrollView(); return;
         }
-        if (!planLoaded) { exits = Mathf.Max(1, now.exits); clone = now.clone; full = now.full; planLoaded = true; }
+        if (!planLoaded) { exits = Mathf.Max(1, now.exits); clone = now.clone; full = now.full; rigid = null; planLoaded = true; }
 
         EditorGUILayout.LabelField("What you want", EditorStyles.boldLabel);
         EditorGUILayout.LabelField($"Every extra body is a full copy of your portal meshes ({now.portalSkins} meshes, {now.portalSlots} material slots, {now.portalTris:N0} triangles) " +
@@ -174,10 +182,18 @@ public class PortalPlanner : EditorWindow
             "One ring at a time: while something of yours is in orange, blue doesn't cut you. It works for you, not for the clone (that would be 2 more body copies).", EditorStyles.wordWrappedMiniLabel);
 
         var c = Plan(now, exits, clone, full);
+        if (rigid != null || PortalRigid.HasSelection(now.rig) || GUILayout.Button("Show rigid parts"))
+        {
+            if (rigid == null || refreshRigid) rigid = PortalRigid.Preview(now.rig, rigid);
+            refreshRigid = false;
+            rigid.Draw(c, exits, clone, full);
+        }
         EditorGUILayout.Space(8);
         EditorGUILayout.LabelField("What it costs", EditorStyles.boldLabel);
         Bar($"Body copies: {c.copies} of {PortalExits.MaxCopies}", c.copies / (float)PortalExits.MaxCopies);
         Bar($"Constraints: about {c.constraints:N0} of {ConstraintCap:N0}" + (c.fromBuild ? $" (from your build {now.builtAt})" : " (the build trims some)"), c.constraints / (float)ConstraintCap);
+        if (now.optional > 0) EditorGUILayout.LabelField($"Your last build used {now.optional} extra constraints so accessories such as helmets and weapons follow you on the copy. They are added only if they fit.", EditorStyles.wordWrappedMiniLabel);
+        if (now.skipped > 0) EditorGUILayout.LabelField($"In your last build the {now.skipped} extra constraints for accessories such as helmets and weapons didn't fit. Their copies stayed at the ring.", EditorStyles.wordWrappedMiniLabel);
         Bar(now.built ? $"Contacts: about {c.contacts} of {ContactCap} (from your build {now.builtAt})" : $"Contacts: {c.contacts} of {ContactCap}{(now.sps ? " + SPS copies at build" : "")}", c.contacts / (float)ContactCap);
         Rank("Skinned meshes", c.skins, PoorSkins);
         Rank("Material slots", c.slots, PoorSlots);
@@ -194,9 +210,14 @@ public class PortalPlanner : EditorWindow
         foreach (var e in errors) EditorGUILayout.HelpBox(e, MessageType.Error);
 
         EditorGUILayout.Space(8);
-        bool changed = exits != Mathf.Max(1, now.exits) || clone != now.clone || full != now.full;
+        bool layout = exits != Mathf.Max(1, now.exits) || clone != now.clone || full != now.full;
+        bool changed = layout || rigid?.Changed == true;
         using (new EditorGUI.DisabledScope(!changed || errors.Count > 0))
-            if (GUILayout.Button(changed ? "Apply" : "Nothing to change", GUILayout.Height(28))) Apply(now);
+            if (GUILayout.Button(changed ? "Apply" : "Nothing to change", GUILayout.Height(28)))
+            {
+                if (layout) Apply(now);
+                else Run(() => { rigid.Save(); return "Rigid parts saved for the next build."; });
+            }
         EditorGUILayout.EndScrollView();
     }
 
@@ -207,9 +228,10 @@ public class PortalPlanner : EditorWindow
         if (now.clone && !clone) gone.Add("the clone and its two portals");
         if (exits < now.exits) gone.Add($"orange exit{(now.exits - exits > 1 ? "s" : "")} {string.Join(", ", Enumerable.Range(exits + 1, now.exits - exits))} and where you placed them");
         if (gone.Count > 0 && !EditorUtility.DisplayDialog("Echo Portals", "This deletes:\n- " + string.Join("\n- ", gone) + "\n\nThere's no undo; adding them back later puts them back as new.", "Delete and apply", "Cancel")) return;
-        var (clips, mats, swaps) = Folders(avatar, now.rig);
         Run(() =>
         {
+            if (rigid?.Changed == true) rigid.CheckSave();
+            var (clips, mats, swaps) = Folders(avatar, now.rig);
             var log = new List<string>();
             // removals first, so the shared budget has room for the additions
             if (now.full && !full) log.Add(PortalFull.Remove(avatar, clips, mats, swaps));
@@ -219,6 +241,7 @@ public class PortalPlanner : EditorWindow
             if (!now.clone && clone) log.Add(PortalClone.Add(avatar, 1, clips, mats, swaps));
             if (!now.full && full) log.Add(PortalFull.Add(avatar, clips, mats, swaps));
             if (exits < now.exits) log.Add(PortalSwaps.Apply(avatar, mats, swaps).Trim());   // re-wire the swaps for the bodies that are left
+            if (rigid?.Changed == true) rigid.Save();
             AssetDatabase.SaveAssets();
             return string.Join("\n", log);
         });

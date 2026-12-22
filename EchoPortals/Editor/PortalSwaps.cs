@@ -27,10 +27,9 @@ public static class PortalSwaps
         // bodies that wear YOUR materials (cut like you): the twin and each clone body; every other copy wears copy variants
         var wearerBodies = rig.Cast<Transform>().Where(t => t.name == "Twin" || System.Text.RegularExpressions.Regex.IsMatch(t.name, @"^Clone\d+$")).ToList();
         // wearer portal bodies by avatar path
-        var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig))
-            .ToDictionary(s => AnimationUtility.CalculateTransformPath(s.transform, root.transform), s => s);
-        var pairsIn = copyRoots.Distinct().ToDictionary(c => c, c => PortalBuilder.CopyPairs(c, wearer.Values, root.transform));
+        var bodies = PortalBuilder.Wearers(root.transform, rig);
+        var wearer = PortalBuilder.ByPath(root.transform, bodies);
+        var pairsIn = copyRoots.Distinct().ToDictionary(c => c, c => PortalBuilder.CopyPairs(c, bodies, root.transform));
 
         var vfType = Type.GetType("VF.Model.VRCFury, VRCFury");
         foreach (var comp in root.GetComponentsInChildren(vfType, true))

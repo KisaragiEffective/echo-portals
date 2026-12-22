@@ -334,6 +334,10 @@ public static class PortalShaderPatch
             throw new Exception($"material '{m.name}' isn't locked (Thry lock runs before this step on upload)");
         var srcPath = AssetDatabase.GetAssetPath(shader);
         if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
+        // VRCFury from 1.1543 on (SPS 3) saves its patched shader as a binary asset: there is no source text to cut
+        if (srcPath.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
+            throw new Exception($"material '{m.name}' has an SPS plug on it, and its shader <{shader.name}> comes as a compiled file ({srcPath}). VRCFury 1.1543 and newer (SPS 3) make those, and Echo Portals can't add the portal cut to them yet. " +
+                                "It works with VRCFury 1.1437.0 (SPS 2): try that in a copy of your project.");
         var src = System.IO.File.ReadAllText(srcPath);
         // the material swap step (90) upgrades every older cut copy it finds; one that arrives here came from a later tool
         if (PortalPoiyomi.LegacyCut(m))
@@ -459,8 +463,10 @@ public static class PortalShaderPatch
             return buildCopies[m] = c;
         }
         int slots = 0, keys = 0;
+        var whole = new HashSet<Renderer>(PortalBuilder.WholeParts(avatar, avatar.transform.Find(PortalBuilder.RigName)));
         foreach (var r in avatar.GetComponentsInChildren<Renderer>(true))
         {
+            if (whole.Contains(r)) continue;
             var mats = r.sharedMaterials; bool changed = false;
             for (int i = 0; i < mats.Length; i++) { var c = BuildCopy(mats[i]); if (c != mats[i]) { mats[i] = c; changed = true; slots++; } }
             if (changed) r.sharedMaterials = mats;
@@ -490,10 +496,13 @@ public static class PortalShaderPatch
                             (PortalSwapBuild.Why(m) ?? "the portal cut is missing after material conversion. Check the build steps and reimport Echo Portals' Shaders/lilToon folder (in Assets/EchoPortals or Packages/com.nexrush.echo-portals)."));
                 }
             }
+            var retired = PortalBuilder.RetiredPaths(root);
+            retired.UnionWith(whole.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)));
             var uncut = new HashSet<string>();
             foreach (var clip in PortalBuildClips.Clips(d))
                 foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal)))
                 {
+                    if (retired.Contains(b.path) && !bodies.Contains(b.path)) continue;
                     var frames = AnimationUtility.GetObjectReferenceCurve(clip, b);
                     // a menu that swaps an UNCUT material onto a portal body that the swap step (PortalSwapBuild, 90)
                     // couldn't convert = part of the body that never goes through the portal: stop the build instead of shipping it
@@ -758,10 +767,15 @@ public static class PortalRestPose
             var mesh = w.sharedMesh;
             if (mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord4)) { Note($"{path}: its mesh already uses UV4"); continue; }
             if (Application.isPlaying && !mesh.isReadable) { Note($"{path}: mesh without Read/Write (play mode only; uploads bake it)"); continue; }
-            if (!recorded.TryGetValue(path, out var rb)) { Warn($"{path}: the install record has no original root bone for it (renamed avatar?)"); continue; }
-            var space = root.Find(rb);
-            if (!space) { Warn($"{path}: its original root bone {rb} is gone (an optimizer merged or removed it?)"); continue; }
-            var rest = RestPositions(w, space);
+            List<Vector3> rest;
+            if (PortalRigid.Wearer(w)) rest = mesh.vertices.ToList();   // already in the original renderer's local space
+            else
+            {
+                if (!recorded.TryGetValue(path, out var rb)) { Warn($"{path}: the install record has no original root bone for it (renamed avatar?)"); continue; }
+                var space = root.Find(rb);
+                if (!space) { Warn($"{path}: its original root bone {rb} is gone (an optimizer merged or removed it?)"); continue; }
+                rest = RestPositions(w, space);
+            }
             var made = new Dictionary<Mesh, Mesh>();
             foreach (var r in all.Where(r => r.sharedMesh))
             {

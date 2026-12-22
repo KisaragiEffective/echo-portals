@@ -151,7 +151,9 @@ internal static class PortalShaders
     public static string Describe(Material m) => (LilToon.Unsupported(m) ? LilToon : For(m) ?? Poiyomi).Describe(m);
     public static string Versions(Func<Type, string> version, GameObject avatar)
     {
-        var usesLil = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+        var rig = avatar.transform.Find(PortalBuilder.RigName);
+        var usesLil = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Cast<Renderer>()
+            .Concat(rig ? PortalRigid.Selected(rig) : Enumerable.Empty<Renderer>())
             .Any(r => r.sharedMaterials.Any(m => LilToon.Recognizes(m) || LilToon.Unsupported(m)));
         return Poiyomi.VersionInfo(version) + (usesLil ? " | " + LilToon.VersionInfo(version) : "");
     }

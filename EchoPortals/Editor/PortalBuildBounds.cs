@@ -25,6 +25,8 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         AnimationClip resting = null;   // before Follow, which puts the portal-off follow in this clip too
         try { var said = Rest(avatar, rig, out resting); if (said.Contains("WARNING")) Debug.LogWarning(said); else Debug.Log(said); }
         catch (Exception e) { Debug.LogWarning($"[Portal] WARNING: couldn't check the write defaults{(resting ? "" : ", nothing changed")}. If Echo's toggles stay on after you switch them off: {FixDefaults} ({e})"); }
+        try { PortalRigid.Rest(avatar, resting); }
+        catch (Exception e) { PortalLog.Failed("rigid Size defaults", e); return false; }
         try { Debug.Log(Follow(avatar, rig, resting)); }
         catch (Exception e) { PortalLog.Failed("portal-off follow", e); return false; }   // never upload a portal that hides you from others
         var bodies = new List<string>();
@@ -35,11 +37,17 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             r.localBounds = PortalBuilder.Bounds();
             bodies.Add(AnimationUtility.CalculateTransformPath(r.transform, avatar.transform));
         }
+        try { PortalRigid.Verify(avatar, building: true); }
+        catch (Exception e) { PortalLog.Failed("rigid parts", e); return false; }
         try { PortalSize.ScaleCut(avatar.GetComponent<VRCAvatarDescriptor>(), bodies); }
         catch (Exception e) { PortalLog.Failed("avatar scale", e); return false; }
         Debug.Log($"[Portal] bounds and avatar scale set on {bodies.Count} portal renderers");
         // last Echo Portals step: VRChat's hard caps, counted after the bone trim (every exit / clone adds a body copy)
         int cons = avatar.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length;
+        var spaces = PortalRigid.Get(avatar)?.spaces;
+        int skipped = spaces?.skipped ?? 0;
+        int optional = spaces?.automatic ?? PortalBoneParents.Outside(avatar, rig, cons, out skipped);
+        if (spaces == null) cons += optional;
         int contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;
         // full portaling hides your own meshes with _PortalHide: a shader the patcher skipped would leave you visible
         // next to the twin
@@ -57,7 +65,8 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             }
         }
         // for the planner: what this avatar really came to (SPS adds contacts only at build)
-        UnityEditor.EditorPrefs.SetString(PortalPlanner.BuildKey(avatar), $"{cons}|{contacts}|{PortalExits.BodyCopies(rig)}|0|{(PortalFull.Installed(rig) ? avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Count(k => k.name == "PortalBodyProbe" || k.name == "FullSense") : 0)}|{System.DateTime.Now:yyyy-MM-dd HH:mm}");
+        UnityEditor.EditorPrefs.SetString(PortalPlanner.BuildKey(avatar), $"{cons}|{contacts}|{PortalExits.BodyCopies(rig)}|{PortalRigid.AddedConstraints(avatar)}|{(PortalFull.Installed(rig) ? avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Count(k => k.name == "PortalBodyProbe" || k.name == "FullSense") : 0)}|{System.DateTime.Now:yyyy-MM-dd HH:mm}" +
+            (optional + skipped > 0 ? $"|{optional}|{skipped}" : ""));
         if (cons > 2000 || contacts > 256)
         {
             Debug.LogError($"[Portal] build stopped: {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +
@@ -155,17 +164,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         if (count == 0) return left.Count == 0 ? $"[Portal] write defaults: {head}, Echo's toggles already have their resting values, nothing added" : $"[Portal] WARNING: write defaults: {head}, nothing added.{open}";
 
         // the layers from there on get the next number: whatever names one of them by number has to follow
-        var controls = new List<VRC.SDKBase.VRC_AnimatorLayerControl>(); string blocked = null;
-        if (!PortalBuildClips.Generated(fx)) blocked = $"the FX controller '{fx.name}' isn't a build copy, so Echo doesn't edit it";
-        foreach (var rc in PortalBuildClips.Controllers(d))
-        {
-            var ctrl = rc as AnimatorController; bool mayEdit = ctrl && PortalBuildClips.Generated(ctrl);
-            for (var o = rc as AnimatorOverrideController; o && !ctrl; o = o.runtimeAnimatorController as AnimatorOverrideController) ctrl = o.runtimeAnimatorController as AnimatorController;
-            if (!ctrl) continue;
-            var hits = Behaviours(ctrl).OfType<VRC.SDKBase.VRC_AnimatorLayerControl>().Distinct().Where(c => c.playable == VRC.SDKBase.VRC_AnimatorLayerControl.BlendableLayer.FX && c.layer >= at).ToList();
-            if (hits.Count > 0 && !mayEdit) blocked = blocked ?? $"'{ctrl.name}' isn't a build copy and controls FX layers by number, and those would shift";
-            controls.AddRange(hits);
-        }
+        var controls = LayerControls(d, fx, at, out var blocked);
         if (blocked != null) return $"[Portal] WARNING: write defaults: {head}, mixed, nothing added: {blocked}. These of Echo's toggles may stay on after you switch them off: {string.Join(", ", covered.Union(left.Keys).Select(t => $"'{t}'"))}. If they do, {FixDefaults}";
 
         // nothing on the avatar has changed up to here
@@ -175,13 +174,54 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         sm.defaultState = state;
         foreach (var l in layers) if (l.syncedLayerIndex >= at) l.syncedLayerIndex++;
         var all = layers.ToList();
-        all.Insert(at, new AnimatorControllerLayer { name = RestLayer, stateMachine = sm, defaultWeight = 1, avatarMask = layers[at].avatarMask });
+        all.Insert(at, new AnimatorControllerLayer { name = RestLayer, stateMachine = sm, defaultWeight = 1, avatarMask = PortalRigid.Active(avatar) ? null : layers[at].avatarMask });
         if (at == 0) all[1].defaultWeight = 1;   // Unity plays the first layer in full whatever its weight says; now it has to say so
         fx.layers = all.ToArray();
         resting = rest;
-        foreach (var c in controls.Distinct()) { c.layer++; EditorUtility.SetDirty(c); }
+        foreach (var c in controls) { c.layer++; EditorUtility.SetDirty(c); }
         EditorUtility.SetDirty(fx);
         return $"[Portal] {(left.Count > 0 ? "WARNING: " : "")}write defaults: {head}, mixed: {count} resting value(s) of Echo's toggles added as a layer of their own (layer {at} of {all.Count}).{open}";
+    }
+
+    // whatever controls an FX layer from number `at` on; blocked = why those numbers can't be changed
+    static List<VRC.SDKBase.VRC_AnimatorLayerControl> LayerControls(VRCAvatarDescriptor d, AnimatorController fx, int at, out string blocked)
+    {
+        var controls = new List<VRC.SDKBase.VRC_AnimatorLayerControl>(); blocked = null;
+        if (!PortalBuildClips.Generated(fx)) blocked = $"the FX controller '{fx.name}' isn't a build copy, so Echo doesn't edit it";
+        foreach (var rc in PortalBuildClips.Controllers(d))
+        {
+            var ctrl = BaseController(rc);
+            bool mayEdit = ctrl && ctrl == rc && PortalBuildClips.Generated(ctrl);
+            if (!ctrl) continue;
+            var hits = Behaviours(ctrl).OfType<VRC.SDKBase.VRC_AnimatorLayerControl>().Distinct().Where(c => c.playable == VRC.SDKBase.VRC_AnimatorLayerControl.BlendableLayer.FX && c.layer >= at).ToList();
+            if (hits.Count > 0 && !mayEdit) blocked = blocked ?? $"'{ctrl.name}' isn't a build copy and controls FX layers by number, and those would shift";
+            controls.AddRange(hits);
+        }
+        return controls.Distinct().ToList();
+    }
+
+    // Adds a layer at the end of the FX. Echo Easy's swap layer hides your body while you are swapped with a clone and has to
+    // stay last (Echo Easy stops the build otherwise): then the new layer goes right below it. Only for a layer that writes
+    // nothing the swap layer writes. PortalSps' layers do (your sockets and plugs on / off), and below it they would lose.
+    // (With a ticked rigid part they are made before the swap layer. That is fine: Echo Easy then leaves those values to them.)
+    internal const string EchoEasyLast = "OCEcho Swap Body";
+    internal static void AddLayer(VRCAvatarDescriptor d, AnimatorController fx, AnimatorControllerLayer layer)
+    {
+        var layers = fx.layers;
+        int at = Array.FindIndex(layers, l => l.name != null && l.name.EndsWith(EchoEasyLast, StringComparison.Ordinal));
+        if (at <= 0) { fx.AddLayer(layer); return; }
+        var controls = LayerControls(d, fx, at, out var blocked);
+        if (blocked != null)
+        {
+            Debug.LogWarning($"[Portal] WARNING: the layer '{layer.name}' couldn't go below Echo Easy's swap layer: {blocked}. Echo Easy may stop the build. If it does, untick swapping for the clones in Tools > Echo Easy.");
+            fx.AddLayer(layer); return;
+        }
+        foreach (var l in layers) if (l.syncedLayerIndex >= at) l.syncedLayerIndex++;
+        var all = layers.ToList();
+        all.Insert(at, layer);
+        fx.layers = all.ToArray();
+        foreach (var c in controls) { c.layer++; EditorUtility.SetDirty(c); }
+        EditorUtility.SetDirty(fx);
     }
 
     // "[VF12] Portal/Place A" / "VF12_Portal/Place A" = the toggle's menu path
@@ -192,6 +232,15 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         var name = new[] { part.directBlendParameter }.Concat(Trees(part.motion).Select(t => t.blendParameter)).FirstOrDefault(p => !One(p)) ?? Clips(part.motion).FirstOrDefault(c => c)?.name;
         return Plain(name ?? layer);
     }
+
+    static AnimatorController BaseController(RuntimeAnimatorController rc)
+    {
+        while (rc is AnimatorOverrideController o) rc = o.runtimeAnimatorController;
+        return rc as AnimatorController;
+    }
+
+    internal static IEnumerable<StateMachineBehaviour> Behaviours(VRCAvatarDescriptor d) =>
+        PortalBuildClips.Controllers(d).Select(BaseController).Where(c => c).Distinct().SelectMany(Behaviours);
 
     // every state machine behaviour of a controller, synced layers' own ones included
     static IEnumerable<StateMachineBehaviour> Behaviours(AnimatorController ctrl)
@@ -245,11 +294,14 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         // only the blue frame rides the head; every other frame sits straight on its portal (a clone's frames are copies of
         // the blue one, which the follow may have moved and turned in the scene: 0.2.4 builds before this fix kept that turn)
         int stray = 0, straightened = 0;
-        foreach (var f in rig.GetComponentsInChildren<Transform>(true).Where(t => t != frame && (t.name == "FrameA" || t.name == "FrameB")))
+        // Copied bones can have the same names as frames. Resolve frames only on the portals themselves.
+        var clones = rig.Cast<Transform>().Where(t => System.Text.RegularExpressions.Regex.IsMatch(t.name, @"^Clone[AB]\d+$"));
+        foreach (var portal in PortalExits.All(rig).Concat(clones))
         {
+            var f = PortalBuilder.Frame(portal);
+            if (!f) continue;
             foreach (var c in f.GetComponents<VRC.Dynamics.VRCConstraintBase>()) { UnityEngine.Object.DestroyImmediate(c); stray++; }
-            var portal = f.parent && f.parent.name == "Size" ? f.parent.parent : f.parent;
-            bool clone = portal && System.Text.RegularExpressions.Regex.IsMatch(portal.name, @"^Clone[AB]\d+$");
+            bool clone = portal.name.StartsWith("Clone", StringComparison.Ordinal);
             var pos = new Vector3(0, 0, clone ? -PortalBuilder.D : f.localPosition.z);   // exits keep their animated z
             if (f.localRotation != Quaternion.identity || f.localPosition != pos) { f.SetLocalPositionAndRotation(pos, Quaternion.identity); straightened++; }
         }
@@ -373,7 +425,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         foreach (var ch in t.children) foreach (var x in Trees(ch.motion)) yield return x;
     }
 
-    static IEnumerable<AnimationClip> Clips(Motion m)
+    internal static IEnumerable<AnimationClip> Clips(Motion m)
     {
         if (m is AnimationClip c) yield return c;
         else if (m is UnityEditor.Animations.BlendTree t) foreach (var ch in t.children) foreach (var x in Clips(ch.motion)) yield return x;

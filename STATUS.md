@@ -6,9 +6,11 @@ This page says where Echo Portals stands: what has been tested, what hasn't, and
 
 ## Current version
 
-**Stable: [v0.2.7](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.7).** The cut now follows your avatar's size. It stayed at the ring in Unity tests at different avatar sizes; VRChat testing is still needed. It also has clearer messages and one safer repair, and everything from v0.2.6.
+**Stable: [v0.2.8](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.8).** More of your avatar goes through the portal: helmets, weapons and, if you tick them, rigid parts. Tested in Unity, not in VRChat yet. It also has everything from v0.2.7, where the cut follows your avatar's size.
 
-Get the stable version from GitHub or VCC/ALCOM. BOOTH and Jinxxy are updated after GitHub, so check the version shown there. Not sure if you need it? The [README table](README.md#which-version-should-i-use) shows which setups were broken in v0.2.4.
+There is no beta right now. If something is worse for you than in v0.2.7, go back to it (the [release notes](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.8) say how) and please tell us.
+
+Get it from GitHub or VCC/ALCOM. BOOTH and Jinxxy are updated after GitHub, so check the version shown there. Not sure if you need it? The [README table](README.md#which-version-should-i-use) shows which setups were broken in v0.2.4.
 
 ## What v0.2.6 fixes, and where it was tested
 
@@ -43,14 +45,30 @@ We ran the Modular Avatar outfit, rigid part and material warning tests on the f
 
 For the size fix, the cut was compared with the ring point by point on you and on the copy. Except for the scaled-parent problem below, the cut stayed within 0.01 mm of the ring. The same test on the older code shows the bug. The clone, full portaling, a second orange ring and *Swap direction* were checked at half and double size.
 
+## What v0.2.8 changes, and where it was tested
+
+| Change | Tested in Unity | Tested in VRChat |
+|---|---|---|
+| Helmets, weapons and other parts outside the main skeleton follow on the portal copy | yes, on an avatar with a helmet, a rifle and other gear: 7 parts at 5 destinations | not yet |
+| You can send rigid parts and skinned parts without bones through the portal (Planner, off by default) | yes: a back panel, night vision, a rifle attachment and two magazines at two orange exits, with holster, hand and world positions | not yet |
+| Skinned parts without bones no longer disappear from you | yes, on two magazines | not yet |
+| Two menu toggles on nested objects of one part: the copy now follows both | yes, 27 of 27 checks | not yet |
+| A *Portal* object with a scale other than 1 is built at scale 1, with a warning | yes | not needed, build only |
+
+In these tests the parts on the copy were within 0.01 mm of where they are on you. We also rebuilt two other avatars without such parts, one on Poiyomi and one on lilToon, and they came out as before.
+
 ## Good to know
 
+- **The new parts cost constraints.** On our test avatar with every copy added, following the helmet and weapons took it from 1,062 to 1,364 of VRChat's 2,000. If there isn't enough room, Echo leaves those parts as before and warns you.
 - **In v0.2.6 and older, the cut can miss the ring when your avatar changes size.** We measured this in Unity. Update to v0.2.7, then build and upload again. If the cut still misses the ring in VRChat after you change your height, please tell us.
 - **Modular Avatar 1.18.7 and scaled parents:** if the avatar sits under a scaled object in your scene, Modular Avatar can shrink it in play mode, and the cut then misses the ring. Move the avatar out of that object before you test.
-- **Rigid parts don't go through the portal.** Rigid parts such as glasses and horns (a plain Mesh Renderer) stay whole on you and are missing from the copy. This is the same in every version so far.
-- **Skinned parts without bones disappear from you once Echo is installed,** even with the portal off. This is rare; we saw it on a prop's magazine. It's the same in every version so far, and a fix is in the works. To get the part back, remove Echo Portals from the avatar.
-- **Some parts that aren't attached to your avatar's main skeleton,** such as some helmets, can show up at the ring instead of on the copy.
-- **"No fragment program found":** one user reports that the build stops with this error on Poiyomi Pro 11. We can't reproduce it with the standard shader types in 11.0.42, so a modified shader is possible. From v0.2.7 on, the error names the material and the shader. If you see it, please send us the full `Logs/EchoPortals/last-build.txt`.
+- **Rigid parts don't go through the portal in v0.2.7 and older.** Rigid parts such as glasses and horns (a plain Mesh Renderer) stay whole on you and are missing from the copy. From v0.2.8 on you can [tick them in the Planner](README.md#rigid-parts).
+- **Skinned parts without bones disappear from you in v0.2.7 and older once Echo is installed,** even with the portal off. This is rare; we saw it on a prop's magazine. From v0.2.8 on they stay on you after a new build, with rare exceptions that the build log names. If you go back to v0.2.7 on an avatar you installed with v0.2.7 or older, they disappear again.
+- **Some parts that aren't attached to your avatar's main skeleton,** such as some helmets, can show up at the ring instead of on the copy in v0.2.7 and older. From v0.2.8 on they follow on the copy.
+- **SPS 3 isn't supported yet.** SPS through the portal was made for SPS 2 and tested with VRCFury 1.1437.0. VRCFury 1.1543 and newer use SPS 3. There, the build can stop when an SPS plug is part of a Poiyomi body mesh, a plug on the portal copy probably won't bend toward sockets, and we haven't tested the rest. Until then, VRCFury 1.1437.0 works: try it in a copy of your project.
+- **Echo Easy on the same avatar:** add the Echo Easy clones first, then install Echo Portals. The other way round, each clone shows a second body while the portal is on. Tested in Unity with Echo Portals v0.2.8 and Echo Easy 0.2.4 and 0.2.5-beta.4.
+- **v0.2.7 stops the upload with Echo Easy loop clones that can swap places with you** ("a non-Echo layer comes after the swap body layer"). Fixed in v0.2.8. If the avatar also has SPS, the build usually stops with the same message in v0.2.8 too, as it did in v0.2.6: remove Echo Portals from the avatar, untick "can swap" for the clones in Tools > Echo Easy, press Update clones, then install Echo Portals again. Tested with Echo Easy 0.2.4; a fix is planned.
+- **"No fragment program found":** one user reports that the build stops with this error on Poiyomi Pro 11. We can't reproduce it with the standard shader types in 11.0.42, so a modified shader is possible. SPS 3 (see above) could be another cause: we found in the code that it can lead to this error. From v0.2.7 on, the error names the material and the shader. If you see it, please send us the full `Logs/EchoPortals/last-build.txt`.
 - **Some Modular Avatar outfits need one Remove + Install:** outfits whose bones were moved or scaled to fit, or whose extra bones share a name with one of your avatar's bones. A plain rebuild isn't enough for these. Back up first and follow the steps under [Remove + Install](README.md#which-version-should-i-use): Remove restores the recorded renderer settings and material and controller assignments, and a fitted outfit can add many constraints.
 - **Coming from v0.2.4 or older,** the first build upgrades Echo's own copies of your Poiyomi materials, and that change stays even if the build fails. Echo backs them up first. The README explains it under [Updating from 0.2.5 or older](README.md#updating-from-025-or-older).
 - **The first build after updating may add numbered material files** to Echo's build cache. This is expected. Rebuilding with the same materials reuses them.
@@ -59,7 +77,8 @@ For the size fix, the cut was compared with the ring point by point on you and o
 ## What comes next
 
 - VRChat tests of the fixes above. This page is updated as they come in.
-- Rigid parts (glasses, horns, armour) going through the portal, as an option you turn on per part.
+- SPS 3 through the portal.
+- Rigid parts together with a clone or full portaling.
 - From the README's "Coming next": the clone's face going through its blue ring cleanly, throwing portals, and lighter performance.
 
 ## Report a problem

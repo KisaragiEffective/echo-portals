@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**This is v0.2.7.** The portal cut now follows your avatar's size: in Unity tests it stayed at the ring when we changed the size. Height changes in VRChat still need testing. It also names the rigid parts that don't go through the portal, gives fewer false warnings about materials fading out, and leaves an outfit part alone when it can't match its bones. **New in v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
+**This is v0.2.8.** New: helmets, weapons and other parts outside your avatar's main skeleton follow on the portal copy, you can send rigid parts such as glasses, horns or a rifle magazine through the portal, and skinned parts without bones no longer disappear from you (with rare exceptions that the build log names). All of this was tested in Unity, not in VRChat yet. **New in v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
@@ -50,7 +50,7 @@ This is still an early prototype. Back up your project before you install.
 Find your setup. "Works" means it passed our tests in Unity. In VRChat itself, only the Marshmallow PB fix has been tested
 so far.
 
-| Your avatar | v0.2.4 | v0.2.6 and v0.2.7 |
+| Your avatar | v0.2.4 | v0.2.6 and newer |
 |---|---|---|
 | Outfit attached with Modular Avatar whose bones are renamed (prefix or suffix) | broken: the outfit stretches on the copy | works |
 | Outfit attached with Modular Avatar that has extra bones of its own | can sit far off on the copy, mostly when an extra bone shares a name with one of your avatar's bones | works (if an extra bone shares a name with one of your avatar's bones: after Remove + Install) |
@@ -60,9 +60,11 @@ so far.
 | Write defaults mixed on and off | broken: Echo's menu toggles don't turn off | works in the setups we tested; if Echo warns about toggles it can't cover, follow the warning |
 | Poiyomi with your own Dissolve animations (fades, wipes) | broken: they stop working | works |
 | Blue ring cutting your own body after Portal Off and On | broken on some avatars | works |
-| Avatar scaled in Unity (height changes in VRChat are probably affected too, not confirmed) | the cut can miss the ring | v0.2.6: the cut can miss the ring. **v0.2.7: works in our Unity tests** |
+| Avatar scaled in Unity (height changes in VRChat are probably affected too, not confirmed) | the cut can miss the ring | v0.2.6: the cut can miss the ring. **v0.2.7 and newer: works in our Unity tests** |
+| Helmets, weapons and other parts outside the avatar's main skeleton | can show up at the ring instead of on the copy | v0.2.6 and v0.2.7: same problem. **v0.2.8: works in our Unity tests** |
+| Skinned parts without bones (rare) | disappear from you | v0.2.6 and v0.2.7: same problem. **v0.2.8: they stay on you** (rare exceptions are named in the build log) |
 
-We repeated some of these tests on v0.2.7;
+We repeated some of these tests on v0.2.7 and v0.2.8;
 [STATUS.md](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md) has the details.
 
 **Remove + Install**
@@ -162,7 +164,7 @@ it saves `install-record.json` there, so it can be removed again.
    - your own Poiyomi Dissolve animations on portal parts (an INFO line: they play on the copy too);
    - install files from 0.2.5 or older that still need the upgrade (a LEGACY line, see [Updating](#updating-from-025-or-older));
    - clothing a menu can show that isn't set up for the portal;
-   - rigid parts that don't go through the portal (a RIGID PARTS line, see [Known limits](#known-limits));
+   - which rigid parts and parts without bones go through or stay whole (a RIGID PARTS line, see [Rigid parts](#rigid-parts));
    - toggles that would fight over the copy.
 
 ## Upload
@@ -207,7 +209,8 @@ Poiyomi versions, plus the lilToon version on avatars that use it. It records th
 each body uses, which ones it can't cut, every Echo Portals step and every error during the build with its
 full stack trace, including errors from other tools. **Tools > Echo Portals > Open the last build log** shows the file. When you ask for help, attach that
 file: it has your project's object and file names and the folder your project is in (which can include your Windows
-user name), nothing from your accounts. Take those out before you post it in public.
+user name). Echo adds nothing from your accounts, but errors from other tools are copied word for word. Read it through
+and take private details out before you post it in public.
 
 ## Remove
 
@@ -315,17 +318,47 @@ constraint for each of those bones, per copy. If a build would still go over VRC
 a `[Portal]` error. Extra exits, the clone and full portaling cost little at runtime while they're switched off,
 but they still count toward the performance rank.
 
+## Rigid parts
+
+Glasses, horns, a back plate or a rifle magazine are often rigid: a plain *Mesh Renderer*, or a *Skinned Mesh Renderer* without
+bones. They stay whole unless you choose them. (Skinned parts without bones that are your avatar's only portal parts go through anyway.) On some older installs Echo can't restore a skinned part without bones; the build log then
+names it and says why.
+
+To send parts through:
+
+1. Open **Tools > Echo Portals > Planner (what fits, what it costs)** and click **Show rigid parts**.
+2. Tick the parts you want to send through. The Planner shows what each one costs, and says why a part can't be ticked.
+3. Click **Apply**, then build. Echo converts the parts on the build copy. Your scene only remembers which parts you ticked.
+
+- Every material on the part, including the ones your menus swap in, has to be a supported Poiyomi or lilToon material.
+- They work with ordinary orange exits. With a clone or full portaling on the avatar, they stay whole.
+- SPS toys, static batches, mirrored or sheared parts and parts whose mesh is swapped by an animation can't be converted.
+- Parts that would take the avatar over VRChat's limit of 2,000 constraints stay whole.
+- The shading on a ticked part can look slightly different on you, even with the portal off.
+- With the portal off, a ticked part that you dropped more than about 5 m away can vanish while your head is at one certain
+  angle. Move your head and it's back.
+
 ## Known limits
 
+- **SPS 3 isn't supported yet.** SPS through the portal was made for SPS 2 and tested with VRCFury 1.1437.0. VRCFury 1.1543 and
+  newer use SPS 3. There, the build can stop when an SPS plug is part of a
+  Poiyomi body mesh, a plug on the portal copy probably won't bend toward sockets, and we haven't tested the rest. We're working
+  on it. Until then, VRCFury 1.1437.0 works: try it in a copy of your project.
+- **Echo Easy on the same avatar:** add the Echo Easy clones first, then install Echo Portals. The other way round, each
+  clone shows a second body while the portal is on. If your avatar also has SPS and a loop clone that can swap places with you,
+  the build usually stops. In that case, remove Echo Portals from the avatar, untick "can swap" for the clones in *Tools > Echo Easy*,
+  press *Update clones*, then install Echo Portals again.
+- **Parts outside your avatar's main skeleton** (some helmets and weapons) now follow on the copy without any setting. They
+  add constraints. If the avatar would go over VRChat's limit of 2,000, Echo leaves them as before and warns you.
+- **Keep the *Portal* object at scale 1.** Echo builds a scaled one at scale 1 and warns you.
 - Use the same positive scale on all three axes of the avatar and its parents. Uneven scaling can put the cut outside the ring.
   Modular Avatar 1.18.7 can shrink an avatar in play mode when it sits under a scaled object: move it out of that object first.
 - If Echo warns that the cut can't follow height changes, it will still work at the uploaded height. If the warning names
   `ScaleFactor`, change that FX parameter to Float.
 - Unsupported materials, including [specialized lilToon variants](#about-liltoon), stay visible on the
   wearer and disappear from portal copies. Check the install report for the shader names.
-- **Rigid parts don't go through yet.** Rigid parts such as glasses and horns (a plain *Mesh Renderer*, not a *Skinned Mesh
-  Renderer*) stay whole on you and are missing from the copy. The installer lists up to eight parts with Poiyomi or
-  lilToon materials. The play-mode check lists the ones it finds that can be shown.
+- **Rigid parts and skinned parts without bones stay whole until you tick them.** Whole means: they stay on you and are missing
+  from the copy. Skinned parts without bones that are your avatar's only portal parts go through anyway. See [Rigid parts](#rigid-parts).
 - One way at a time: in through blue, out through orange (*Swap direction* turns them around). With full portaling
   added, the orange ring also takes you back out of the blue one, but only one ring works at a time.
 - Extra orange exits don't follow *Swap direction*.

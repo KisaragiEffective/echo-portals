@@ -370,6 +370,7 @@ public sealed class PortalSpsBuild : IVRCSDKPreprocessAvatarCallback
     public bool OnPreprocessAvatar(GameObject avatar)
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        if (PortalRigid.Get(avatar)?.spaces != null) return true;
         try { var r = PortalSps.Apply(avatar); if (r != null) Debug.Log(r); return true; }
         catch (Exception e) { PortalLog.Failed("SPS", e); return false; }
     }

@@ -15,13 +15,55 @@ public static class PortalBuildClips
     public const string Folder = "Assets/_PortalPatched/Clips";
 
     static GameObject mapOwner;
+    static string output = Folder;
     static Dictionary<AnimationClip, AnimationClip> buildMap = new Dictionary<AnimationClip, AnimationClip>();
 
-    // the clone map for this avatar build (a new avatar clone = a new build = a fresh map)
+    // A play-mode build can reuse the same avatar object.
+    internal static void Begin(GameObject avatar)
+    {
+        mapOwner = avatar;
+        buildMap = new();
+        output = Folder;
+    }
+
     public static Dictionary<AnimationClip, AnimationClip> MapFor(GameObject avatar)
     {
-        if (mapOwner != avatar) { mapOwner = avatar; buildMap = new Dictionary<AnimationClip, AnimationClip>(); }
+        if (mapOwner != avatar) Begin(avatar);
         return buildMap;
+    }
+
+    // A late gate must never retarget a clone already written to the shared folder.
+    internal static bool IsolateGates(GameObject avatar)
+    {
+        var map = MapFor(avatar);
+        if (output != Folder) return true;
+        if (map.Count != 0) return false;
+        Isolate(avatar);
+        return true;
+    }
+
+    internal static void Isolate(GameObject avatar)
+    {
+        MapFor(avatar);
+        if (output != Folder) return;
+        // Include hidden and inactive build copies, even when the emulator has stripped the descriptor.
+        IEnumerable<T> Live<T>() where T : Component => Resources.FindObjectsOfTypeAll<T>().Where(c => c.gameObject.scene.IsValid());
+        var controllers = Live<VRCAvatarDescriptor>().SelectMany(Controllers)
+            .Concat(Live<Animator>().Select(a => a.runtimeAnimatorController));
+        var busy = new HashSet<string>(controllers.Where(c => c).Distinct().SelectMany(c => c.animationClips)
+            .Where(c => c).Distinct().Select(AssetDatabase.GetAssetPath).Where(p => p.StartsWith(Folder + "/", StringComparison.Ordinal))
+            .Select(p => p.Substring(0, p.LastIndexOf('/'))));
+        int i = 0;
+        do { output = $"{Folder}/Rigid {++i}"; } while (busy.Contains(output));
+    }
+
+    // A cached clip or tree from a different build is an input, even though Echo generated it.
+    static bool Editable(Motion motion)
+    {
+        if (!Generated(motion)) return false;
+        if (output == Folder) return true;
+        var path = AssetDatabase.GetAssetPath(motion);
+        return !path.StartsWith(Folder + "/", StringComparison.Ordinal) || path.StartsWith(output + "/", StringComparison.Ordinal);
     }
 
     public static bool Generated(UnityEngine.Object o)
@@ -38,13 +80,59 @@ public static class PortalBuildClips
 
     public static AnimationClip[] Clips(VRCAvatarDescriptor d) => Controllers(d).SelectMany(c => c.animationClips).Distinct().ToArray();
 
+    internal static IEnumerable<AnimationClip> LayerClips(AnimatorControllerLayer[] layers, AnimatorControllerLayer layer)
+    {
+        int i = layer.syncedLayerIndex;
+        var sm = i < 0 ? layer.stateMachine : layers[i].stateMachine;
+        if (!sm) yield break;
+        foreach (var st in AllStates(sm))
+        {
+            var motion = i < 0 ? null : layer.GetOverrideMotion(st);
+            foreach (var clip in PortalBuildBounds.Clips(motion ? motion : st.motion)) yield return clip;
+        }
+    }
+
+    // clips a build clone can't replace: Rewire leaves these controllers alone and would stop the build
+    internal static HashSet<AnimationClip> Unwirable(VRCAvatarDescriptor d) =>
+        new HashSet<AnimationClip>(Controllers(d).Where(rc => !Generated(rc) || !(rc is AnimatorController || rc is AnimatorOverrideController))
+            .SelectMany(rc => rc.animationClips).Where(c => c && !Editable(c)));
+
+    // Only reject parts that need a new binding in a restricted clip. Never edit a user's mask.
+    internal static Dictionary<AnimationClip, string> RigidBlocks(VRCAvatarDescriptor d)
+    {
+        var blocked = new Dictionary<AnimationClip, string>();
+        foreach (var slot in d.baseAnimationLayers.Concat(d.specialAnimationLayers))
+        {
+            var rc = slot.animatorController;
+            if (!rc) continue;
+            void Block(string reason) { foreach (var c in rc.animationClips) if (c) blocked[c] = reason; }
+            if (!Generated(rc) || !(rc is AnimatorController || rc is AnimatorOverrideController))
+                Block($"controller '{rc.name}' can't be rewired safely");
+            else if (slot.mask && slot.mask.transformCount > 0) Block($"avatar layer {slot.type} has a transform mask");
+            else
+            {
+                var ctrl = rc;
+                while (ctrl is AnimatorOverrideController oc) ctrl = oc.runtimeAnimatorController;
+                if (!(ctrl is AnimatorController ac)) { Block($"controller '{rc.name}' has no usable base"); continue; }
+                var layers = ac.layers;
+                foreach (var layer in layers.Where(l => l.avatarMask && l.avatarMask.transformCount > 0))
+                {
+                    string reason = $"layer '{layer.name}' has a transform mask that may exclude the portal copies";
+                    if (rc != ctrl) { Block(reason); break; }
+                    foreach (var clip in LayerClips(layers, layer)) blocked[clip] = reason;
+                }
+            }
+        }
+        return blocked;
+    }
+
     // a clip that's safe to edit for this build: the clip itself if generated, else a build clone (recorded in map)
     public static AnimationClip Writable(AnimationClip clip, Dictionary<AnimationClip, AnimationClip> map)
     {
-        if (Generated(clip)) return clip;
+        if (Editable(clip)) return clip;
         if (map.TryGetValue(clip, out var c) && c) return c;
-        Folders();
-        c = Reuse(clip, $"{Folder}/{Safe(clip.name)} {Key(clip)}.anim");
+        PortalPaths.Ensure(output);
+        c = Reuse(clip, $"{output}/{Safe(clip.name)} {Key(clip)}.anim");
         return map[clip] = c;
     }
 
@@ -64,10 +152,10 @@ public static class PortalBuildClips
             for (int i = 0; i < ch.Length; i++) { var x = M(ch[i].motion); if (x != ch[i].motion) { ch[i].motion = x; changed = true; } }
             if (!changed) return trees[t] = t;
             var w = t;
-            if (!Generated(t))
+            if (!Editable(t))
             {
-                Folders();
-                w = Reuse(t, $"{Folder}/{Safe(t.name)} {Key(t)}.asset");
+                PortalPaths.Ensure(output);
+                w = Reuse(t, $"{output}/{Safe(t.name)} {Key(t)}.asset");
             }
             w.children = ch; EditorUtility.SetDirty(w);
             return trees[t] = w;
@@ -209,12 +297,6 @@ public static class PortalBuildClips
         c.name = System.IO.Path.GetFileNameWithoutExtension(path);
         AssetDatabase.CreateAsset(c, path);
         return c;
-    }
-
-    static void Folders()
-    {
-        if (!AssetDatabase.IsValidFolder("Assets/_PortalPatched")) AssetDatabase.CreateFolder("Assets", "_PortalPatched");
-        if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets/_PortalPatched", "Clips");
     }
 
     static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));

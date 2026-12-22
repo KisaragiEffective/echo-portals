@@ -25,6 +25,12 @@ internal sealed class PortalLilToon : IPortalShaderBackend
         { "Hidden/lilToonMultiOutline", Prefix + "MultiOutline" }
     };
 
+    internal static void RestoreShader(Material m)
+    {
+        foreach (var pair in Shaders)
+            if (pair.Value == m.shader.name) { m.shader = Shader.Find(pair.Key) ?? Shader.Find("lilToon"); break; }
+    }
+
     public string Name => "lilToon";
     // VRCFury's SPS patcher (-10000) gives a plug mesh's material its own copy of the shader, named
     // Hidden/SPSPatched/<hash>. When that mesh is a lilToon portal body, Echo's cut is still in the patched

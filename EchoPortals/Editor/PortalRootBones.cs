@@ -34,6 +34,8 @@ public static class PortalRootBones
     static readonly List<Body> bodies = new List<Body>();
     // wearer -> its copies in every copy container, paired once before any tool moves or renames anything
     static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> recordedCopies;
+    static readonly HashSet<SkinnedMeshRenderer> recordedWhole = new();
+    internal static bool RecordedWhole(Transform root, SkinnedMeshRenderer s) => Current(root) && recordedWhole.Contains(s);
 
     // copies whose Echo face link (VRCFury BlendShape Link) finds their own wearer, decided once right before VRCFury runs
     static HashSet<SkinnedMeshRenderer> linkedCopies;
@@ -68,16 +70,30 @@ public static class PortalRootBones
         return null;
     }
 
+    internal static void RestoreWhole(GameObject avatar, Transform rig)
+    {
+        recordedCopies = null; // a second play-mode build can reuse the same avatar
+        PortalSwapBuild.Begin();
+        PortalInstaller.RestoreWhole(avatar, rig);
+    }
+
     public static void Record(GameObject avatar)
     {
+        PortalBuildClips.Begin(avatar);
+        PortalRigid.Begin(avatar);
         owner = avatar; bodies.Clear(); notes.Clear(); recordedCopies = null; linkedCopies = null; recordedMesh.Clear(); building = false;
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
+        recordedWhole.Clear();
         if (!rig) return;
         bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (!IsFrame(r.rootBone, rig)) continue;
+            if (!IsFrame(r.rootBone, rig))
+            {
+                if (!r.transform.IsChildOf(rig) && PortalBuilder.Whole(r)) recordedWhole.Add(r);
+                continue;
+            }
             bodies.Add(new Body
             {
                 r = r, path = P(r.transform, root), frame = r.rootBone, probe = r.probeAnchor, bounds = r.localBounds,
@@ -90,11 +106,24 @@ public static class PortalRootBones
         recordedCopies = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearers, root);
         foreach (var b in bodies) recordedMesh[b.r] = b.mesh;
         building = true;
+        if (PortalRigid.HasSelection(rig)) PortalRigid.Capture(rig);
         // copies whose wearer isn't a portal body in the scene any more (a prefab revert, a re-imported outfit, a hand edit)
         var orphans = OrphanCopies(avatar);
         if (orphans.Count > 0)
             Warn("WARNING: these copies have no portal body on your avatar any more, so their part of you is never cut: " +
                  string.Join("; ", orphans) + ". Remove Echo Portals from the avatar and install it again.");
+    }
+
+    internal static void RegisterLate(GameObject avatar, SkinnedMeshRenderer wearer, List<SkinnedMeshRenderer> copies)
+    {
+        if (!Current(avatar.transform) || recordedCopies == null) throw new InvalidOperationException("portal bodies weren't recorded for this build");
+        recordedCopies.Add(wearer, copies);
+        foreach (var r in copies.Prepend(wearer))
+        {
+            recordedMesh[r] = r.sharedMesh;
+            bodies.Add(new Body { r = r, path = P(r.transform, avatar.transform), frame = r.rootBone, probe = r.probeAnchor,
+                bounds = r.localBounds, offscreen = r.updateWhenOffscreen, mesh = r.sharedMesh });
+        }
     }
 
     // Exit 1's copies that no wearer portal body (root bone FrameA) pairs with, and what their wearer's root bone is now.
@@ -109,9 +138,9 @@ public static class PortalRootBones
         var wearers = skins.Where(s => IsFrame(s.rootBone, rig) && s.rootBone.name == "FrameA").ToList();
         var pairs = PortalBuilder.CopyPairs(copyRoot, wearers, root);
         var paired = new HashSet<SkinnedMeshRenderer>(pairs.Values);
-        foreach (var c in copyRoot.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+        foreach (var c in copyRoot.Cast<Transform>().Select(PortalBuilder.CopySkin))
         {
-            if (paired.Contains(c) || c.transform.parent != copyRoot) continue;
+            if (!c || paired.Contains(c)) continue;
             // the skin it was made for: same qualified name, else same name (rooted somewhere else now)
             var was = skins.Where(s => !wearers.Contains(s)).FirstOrDefault(s => PortalBuilder.QualifiedName(s.transform, root) == c.name)
                       ?? skins.Where(s => !wearers.Contains(s)).FirstOrDefault(s => s.name == c.name && s.sharedMesh == c.sharedMesh);
@@ -263,7 +292,16 @@ public sealed class PortalRootBonesRecord : IVRCSDKPreprocessAvatarCallback
     public int callbackOrder => -999998;   // after the build log (-1000000) and the pre-check (-999999)
     public bool OnPreprocessAvatar(GameObject avatar)
     {
-        if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        var rig = avatar.transform.Find(PortalBuilder.RigName);
+        if (!rig) return true;
+        if (rig.localScale != Vector3.one)
+        {
+            // the frames, the copies and the cut all scale with the avatar; the rig's own scale would move them apart
+            Debug.LogWarning($"[Portal] The '{rig.name}' object is scaled in your scene. This build uses scale 1. To change the rings, use Size in the menu.");
+            rig.localScale = Vector3.one;
+        }
+        try { PortalRootBones.RestoreWhole(avatar, rig); }
+        catch (Exception e) { PortalLog.Failed("restoring rigid parts", e); return false; }
         try { PortalRootBones.Record(avatar); }
         catch (Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't record the portal renderers: " + e.Message); }
         return true;

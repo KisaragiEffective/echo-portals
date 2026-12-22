@@ -16,7 +16,11 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // constraint.
 public static class PortalBoneTrim
 {
-    public static string Apply(GameObject avatar)
+    public static string Apply(GameObject avatar) => Apply(avatar, null);
+
+    // A late optional pass trims only its own links. Leave all earlier results and the world/local relays alone.
+    internal static string Apply(GameObject avatar, List<VRCParentConstraint> links,
+        List<VRCParentConstraint> existing = null, List<VRCScaleConstraint> scales = null)
     {
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
@@ -57,35 +61,47 @@ public static class PortalBoneTrim
         foreach (var c in avatar.GetComponentsInChildren<Component>(true).OfType<UnityEngine.Animations.IConstraint>()) moving.Add(((Component)c).transform);
 
         int curves = 0;
-        foreach (var clip in PortalBuildClips.Clips(d))
-            foreach (var b in AnimationUtility.GetCurveBindings(clip))
-            {
-                if (b.type != typeof(Transform)) continue;
-                var t = b.path.Length == 0 ? root : root.Find(b.path);
-                if (t && moving.Add(t)) curves++;
-                if (t && b.propertyName.StartsWith("m_LocalScale", StringComparison.Ordinal)) scaled.Add(t);
-            }
+        void Scan(IEnumerable<AnimationClip> clips, Transform from)
+        {
+            foreach (var clip in clips)
+                foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                {
+                    if (b.type != typeof(Transform)) continue;
+                    var t = b.path.Length == 0 ? from : from.Find(b.path);
+                    if (t && moving.Add(t)) curves++;
+                    if (t && b.propertyName.StartsWith("m_LocalScale", StringComparison.Ordinal)) scaled.Add(t);
+                }
+        }
+        Scan(PortalBuildClips.Clips(d), root);
+        // a prop can have its own Animator (a rifle's bolt)
+        if (links != null)
+            foreach (var a in avatar.GetComponentsInChildren<Animator>(true))
+                if (a.transform != root && !a.transform.IsChildOf(rig) && a.runtimeAnimatorController)
+                    Scan(a.runtimeAnimatorController.animationClips.Where(x => x), a.transform);
         moving.Remove(null);
 
         // copied bones: a local-space parent constraint with one source, a wearer transform of the same name, under an
         // exit's Flip (PortalSps' own build copies and the hips copy follow rig objects, so they stay untouched)
         // exits' Flip, clone exits' Flip, clone bodies' Body
         var flips = PortalExits.All(rig).Concat(PortalExits.Clones(rig)).Concat(PortalExits.FullParts(rig)).SelectMany(e => new[] { e.Find("Flip"), e.Find("Body") }).Where(f => f).ToList();
+        if (existing != null) links.AddRange(existing);
         int removed = 0, kept = 0, scaleAdded = 0;
-        foreach (var c in rig.GetComponentsInChildren<VRCParentConstraint>(true))
+        foreach (var c in links ?? (IEnumerable<VRCParentConstraint>)rig.GetComponentsInChildren<VRCParentConstraint>(true))
         {
             if (!flips.Any(f => c.transform.IsChildOf(f)) || !c.SolveInLocalSpace || c.Sources.Count != 1) continue;
             var src = c.Sources[0].SourceTransform;
-            if (!src || src.IsChildOf(rig) || !src.IsChildOf(root) || src.name != c.transform.name) continue;
-            if (scaled.Contains(src) && !c.GetComponent<VRCScaleConstraint>())
+            bool rigid = existing?.Contains(c) == true;
+            if (!src || src.IsChildOf(rig) || !src.IsChildOf(root) || src.name != c.transform.name && !rigid) continue;
+            if ((scaled.Contains(src) || (rigid || links != null) && src.GetComponent<UnityEngine.Animations.ScaleConstraint>()) && !c.GetComponent<VRCScaleConstraint>())
             {
                 // a parent constraint carries no scale: limb scaling would make the copy's arms / legs a few % off (1.5 cm at the hand)
                 var sc = c.gameObject.AddComponent<VRCScaleConstraint>();
+                if (rigid) scales.Add(sc);
                 sc.Sources.Add(new VRCConstraintSource(src, 1f, Vector3.zero, Vector3.zero));
                 sc.SolveInLocalSpace = true; sc.GlobalWeight = 1; sc.Locked = true; sc.IsActive = true;
                 scaleAdded++;
             }
-            if (moving.Contains(src)) { kept++; continue; }
+            if (rigid || moving.Contains(src)) { kept++; continue; }
             c.transform.localPosition = src.localPosition; c.transform.localRotation = src.localRotation; c.transform.localScale = src.localScale;
             UnityEngine.Object.DestroyImmediate(c);
             removed++;
@@ -101,8 +117,13 @@ public sealed class PortalBoneTrimBuild : IVRCSDKPreprocessAvatarCallback
     public bool OnPreprocessAvatar(GameObject avatar)
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
+        if (PortalRigid.Get(avatar)?.spaces != null) return true;
         try { Debug.Log(PortalBoneTrim.Apply(avatar)); }
-        catch (Exception e) { Debug.LogWarning("[Portal] bone trim skipped (all constraints kept): " + e.Message); }
+        catch (Exception e)
+        {
+            if (PortalRigid.Active(avatar)) { PortalLog.Failed("rigid bone trim", e); return false; }
+            Debug.LogWarning("[Portal] bone trim skipped (all constraints kept): " + e.Message);
+        }
         return true;
     }
 }

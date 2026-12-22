@@ -24,10 +24,11 @@ using VRC.SDKBase.Editor.BuildPipeline;
 public static class PortalSwapBuild
 {
     const string Folder = PortalPaths.BuildCache + "/Swaps";
-    static readonly Regex SlotRx = new Regex(@"^m_Materials\.Array\.data\[(\d+)\]$");
+    internal static readonly Regex SlotRx = new Regex(@"^m_Materials\.Array\.data\[(\d+)\]$");
 
     // per build
     static readonly Dictionary<Material, Material> cuts = new Dictionary<Material, Material>();
+    static readonly Dictionary<Material, Material> uncuts = new Dictionary<Material, Material>();
     static readonly Dictionary<Material, Material> copyVariants = new Dictionary<Material, Material>();
     static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();   // cache file -> its source this build
     static readonly Dictionary<Material, string> why = new Dictionary<Material, string>();
@@ -57,20 +58,71 @@ public static class PortalSwapBuild
     static bool SpsAlike(Material w, Material c) => PortalShaders.Cut(w) != PortalShaders.LilToon || w.HasProperty(SpsBake) == c.HasProperty(SpsBake);
     const string SpsBake = "_SPS_Bake";
 
+    // Restoration runs before NDMF. Keep the same asset for later default-on toggles and swap keys.
+    internal static void Begin()
+    {
+        uncuts.Clear(); kept.Clear(); pathOwner.Clear();
+    }
+
+    static bool NeedsUncut(Material m) => m && (PortalShaders.Cut(m) != null || PortalPoiyomi.LockedLegacy(m)
+        || m.shader && m.shader.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal));
+
+    static Material Uncut(Material m)
+    {
+        if (!NeedsUncut(m)) return m;
+        if (uncuts.TryGetValue(m, out var saved) && saved) return saved;
+        bool legacy = PortalPoiyomi.LegacyCut(m) || PortalPoiyomi.LockedLegacy(m);
+        // Flatten variants and unlock even a cached patched shader. Never save a locked copy.
+        var tmp = PortalShaders.Poiyomi.NewBuildCopy(m);
+        try
+        {
+            tmp.SetOverrideTag(PortalPoiyomi.CutTag, "");
+            if (legacy || PortalPoiyomi.LegacyCut(tmp))
+            {
+                tmp.SetFloat("_EnableDissolve", 0);
+                tmp.SetFloat("_SphericalDissolveRadius", 0);
+                tmp.DisableKeyword("DISTORT");
+            }
+            PortalLilToon.RestoreShader(tmp);
+            if (!tmp.shader || NeedsUncut(tmp)) throw new Exception($"Couldn't remove the portal cut from '{m.name}'.");
+            saved = Save(tmp, m, Folder + "/Whole", $"{Safe(m.name)} {PortalBuildClips.Key(m)}");
+            if (!EditorUtility.IsPersistent(saved)) throw new Exception($"Couldn't save the uncut copy of '{m.name}'.");
+            return uncuts[m] = saved;
+        }
+        finally { if (!EditorUtility.IsPersistent(tmp)) UnityEngine.Object.DestroyImmediate(tmp); }
+    }
+
+    // A locked material whose Poiyomi is gone can't be unlocked: a whole part keeps it, and the shader step leaves it alone.
+    static readonly HashSet<Material> kept = new HashSet<Material>();
+    internal static Material UncutOrKeep(Material m, string path)
+    {
+        if (kept.Contains(m)) return m;
+        try { return Uncut(m); }
+        catch (Exception e)
+        {
+            kept.Add(m);
+            Debug.LogWarning($"[Portal] '{path}' stays whole with '{m.name}' as it is: {e.Message}");
+            return m;
+        }
+    }
+
     public static string Apply(GameObject avatar)
     {
-        cuts.Clear(); copyVariants.Clear(); pathOwner.Clear(); why.Clear();
+        cuts.Clear(); copyVariants.Clear(); why.Clear();
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
         if (!rig || !d) return "[Portal] swaps: no rig";
+        var rigid = PortalRigid.ForBuild(avatar);
         PortalThry.ValidateIfPresent();
+        PortalMirror.PrepareGates(d, rig);
         // an install from 0.2.5 or older: its Poiyomi copies are cut by Dissolve; give them their own values back first
         // (same step: two callbacks at one order have no fixed order), so everything below sees upgraded materials
-        var legacy = PortalLegacy.UpgradeForBuild(avatar);
+        var legacy = PortalLegacy.UpgradeForBuild(avatar, rigid == null ? null : rigid.Prepare);
         if (legacy != null) { if (legacy.Contains("WARNING")) Debug.LogWarning(legacy); else Debug.Log(legacy); }
         string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root);
 
+        rigid?.Convert(d);
         var copyRoots = PortalExits.Copies(rig);
         // bodies that wear YOUR materials (cut like you): the full-portaling twin and each clone body (as in PortalSwaps)
         var wearerLikeRoots = rig.Cast<Transform>().Where(t => t.name == "Twin" || Regex.IsMatch(t.name, @"^Clone\d+$")).ToList();
@@ -119,7 +171,7 @@ public static class PortalSwapBuild
                 {
                     if (Cut(wm, out var c)) { mats[i] = wm = c; changed = true; restSlots++; }
                     // Keep the old Poiyomi exception. A blank exit can predate a switch to supported lilToon.
-                    else if (PortalShaders.Named(wm) == PortalShaders.Poiyomi && exit1 &&
+                    else if (!PortalRigid.Wearer(s) && PortalShaders.Named(wm) == PortalShaders.Poiyomi && exit1 &&
                              i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i])) continue;
                     else { failed.Add($"'{wm.name}' on {P(s.transform)}, slot {i}, resting (a toggle that's on by default?): {Why(wm)}"); continue; }
                 }
@@ -137,6 +189,13 @@ public static class PortalSwapBuild
 
         // 2. material swap keys in every controller of the built avatar
         var map = PortalBuildClips.MapFor(avatar);
+        // Old Full Controllers already contain cut materials, even after their wearer leaves FrameA.
+        var parts = PortalBuilder.WholeParts(avatar, rig);
+        foreach (var s in parts.Where(s => s.sharedMaterials.Any(NeedsUncut)))
+            s.sharedMaterials = s.sharedMaterials.Select(m => UncutOrKeep(m, P(s.transform))).ToArray();
+        var whole = new HashSet<string>(parts.Select(s => P(s.transform)));
+        var off = PortalBuilder.RetiredPaths(root);
+        HashSet<AnimationClip> locked = null;
         int keys = 0, copyCurves = 0, clipsTouched = 0;
         foreach (var clip in PortalBuildClips.Clips(d))
         {
@@ -145,7 +204,16 @@ public static class PortalSwapBuild
             var writes = new List<(EditorCurveBinding b, ObjectReferenceKeyframe[] f)>();
             foreach (var b in binds)
             {
+                if (off.Contains(b.path)) continue;
                 var mt = SlotRx.Match(b.propertyName);
+                if (mt.Success && whole.Contains(b.path) && !wearer.ContainsKey(b.path))
+                {
+                    var old = AnimationUtility.GetObjectReferenceCurve(clip, b);
+                    if (!old.Any(k => k.value is Material m && NeedsUncut(m)) || (locked ??= PortalBuildClips.Unwirable(d)).Contains(clip)) continue;
+                    var now = old.Select(k => { if (k.value is Material m) k.value = UncutOrKeep(m, b.path); return k; }).ToArray();
+                    if (!now.Select(k => k.value).SequenceEqual(old.Select(k => k.value))) writes.Add((b, now));
+                    continue;
+                }
                 if (!mt.Success || !wearer.TryGetValue(b.path, out var s)) continue;
                 int slot = int.Parse(mt.Groups[1].Value);
                 var frames = AnimationUtility.GetObjectReferenceCurve(clip, b);
@@ -224,12 +292,7 @@ public static class PortalSwapBuild
             else if (!PortalShaders.TryEnableCut(backend, tmp, new CutContext(CutStage.BuildSwap, src)) || !backend.IsCut(tmp))
                 throw new Exception("the cut settings didn't stick");
 
-            var folder = variant ? Folder + "/Copy" : Folder;
-            PortalPaths.Ensure(folder);
-            var path = $"{folder}/{fileName}.mat";
-            for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
-            pathOwner[path] = src;
-            return PortalShaders.SaveCopy(tmp, path, AssetDatabase.LoadAssetAtPath<Material>(path));
+            return Save(tmp, src, variant ? Folder + "/Copy" : Folder, fileName);
         }
         catch (Exception e) when (!variant)
         {
@@ -237,6 +300,15 @@ public static class PortalSwapBuild
             return null;
         }
         finally { if (!EditorUtility.IsPersistent(tmp)) UnityEngine.Object.DestroyImmediate(tmp); }
+    }
+
+    static Material Save(Material tmp, Material src, string folder, string fileName)
+    {
+        PortalPaths.Ensure(folder);
+        var path = $"{folder}/{fileName}.mat";
+        for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != src; n++) path = $"{folder}/{fileName} {n}.mat";
+        pathOwner[path] = src;
+        return PortalShaders.SaveCopy(tmp, path, AssetDatabase.LoadAssetAtPath<Material>(path));
     }
 
     static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
@@ -247,6 +319,8 @@ public sealed class PortalSwapBuildStep : IVRCSDKPreprocessAvatarCallback
     // after VRCFury (-10000) and NDMF (-1025) built the controllers; before Thry's packed textures (99) and lock-on-upload
     // (100), so Thry locks the converted materials like any other
     public int callbackOrder => 90;
+    // Record and Apply are public. Only this callback can authorize a renderer replacement.
+    internal static GameObject Building { get; private set; }
 
     public bool OnPreprocessAvatar(GameObject avatar)
     {
@@ -254,11 +328,12 @@ public sealed class PortalSwapBuildStep : IVRCSDKPreprocessAvatarCallback
         // the first Echo step that finds portal bodies by their frame: put back any a tool moved after NDMF (PortalRootBones)
         try { PortalRootBones.Verify(avatar, "between NDMF and Echo's build steps (VRCFury, NDMF's optimizing phase or another tool)"); }
         catch (Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers: " + e.Message); }
-        try { Debug.Log(PortalSwapBuild.Apply(avatar)); return true; }
+        try { Building = avatar; Debug.Log(PortalSwapBuild.Apply(avatar)); return true; }
         catch (Exception e)
         {
             PortalLog.Failed("material swaps", e);
             return false;
         }
+        finally { Building = null; }
     }
 }

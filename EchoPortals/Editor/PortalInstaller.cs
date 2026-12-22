@@ -12,7 +12,7 @@ public static class PortalInstaller
 {
     public const string WorkRoot = PortalPaths.Generated;
 
-    [Serializable] class SkinRecord { public string path; public string[] mats; public string rootBone; public string probe; public bool offscreen; public Vector3 boundsCenter, boundsSize; }
+    [Serializable] class SkinRecord { public string path; public string[] mats; public string rootBone; public string probe; public bool explicitAnchors, rootIsAvatar, probeIsAvatar; public bool offscreen; public Vector3 boundsCenter, boundsSize; }
     [Serializable] class ControllerRecord { public string path; public int component; public int slot; public string controller; }
     [Serializable] class InstallRecord { public string avatar; public List<SkinRecord> skins = new List<SkinRecord>(); public List<ControllerRecord> controllers = new List<ControllerRecord>(); }
 
@@ -127,6 +127,7 @@ public static class PortalInstaller
                 path = AnimationUtility.CalculateTransformPath(s.transform, root.transform),
                 mats = s.sharedMaterials.Select(Ref).ToArray(),
                 rootBone = s.rootBone ? AnimationUtility.CalculateTransformPath(s.rootBone, root.transform) : null,
+                explicitAnchors = true, rootIsAvatar = s.rootBone == root.transform, probeIsAvatar = s.probeAnchor == root.transform,
                 probe = s.probeAnchor ? AnimationUtility.CalculateTransformPath(s.probeAnchor, root.transform) : null,
                 offscreen = s.updateWhenOffscreen, boundsCenter = s.localBounds.center, boundsSize = s.localBounds.size,
             });
@@ -150,6 +151,180 @@ public static class PortalInstaller
         return "[Echo Portals] installed on " + root.name + "\n" + log;
     }
 
+    static (Transform bone, Transform probe) Anchors(Transform root, SkinnedMeshRenderer s, SkinRecord r)
+    {
+        // Old JSON wrote both null and the avatar root as "". Only trust a matching prefab source.
+        var source = r.explicitAnchors ? null : PrefabUtility.GetCorrespondingObjectFromSource(s);
+        var original = source ? PrefabUtility.GetCorrespondingObjectFromSource(root) : null;
+        Transform Resolve(string path, bool avatar, Transform prefab) => !string.IsNullOrEmpty(path) ? root.Find(path)
+            : avatar || original && prefab == original ? root : null;
+        return (Resolve(r.rootBone, r.rootIsAvatar, source ? source.rootBone : null),
+                Resolve(r.probe, r.probeIsAvatar, source ? source.probeAnchor : null));
+    }
+
+    // For a build: the original only where the slot still has Echo's install copy (its exit copy has the same name).
+    // A material you set later stays, also a duplicate of Echo's.
+    static Material[] BuildMaterials(SkinnedMeshRenderer s, SkinRecord r, List<(Transform container, SkinnedMeshRenderer wearer, SkinnedMeshRenderer copy)> copies)
+    {
+        var mats = s.sharedMaterials;
+        var paired = copies.Where(c => c.wearer == s).Select(c => c.copy.sharedMaterials).ToList();
+        bool Installed(int i) => !mats[i] || AssetDatabase.GetAssetPath(mats[i]).StartsWith(WorkRoot + "/", StringComparison.Ordinal) &&
+            (paired.Count == 0 || paired.Any(c => i < c.Length && c[i] && c[i].name == mats[i].name));
+        for (int i = 0; i < mats.Length && i < (r?.mats?.Length ?? 0); i++)
+            if (Installed(i) && Load<Material>(r.mats[i]) is Material saved && saved) mats[i] = saved;
+        return mats;
+    }
+
+    static Material[] Materials(SkinnedMeshRenderer s, SkinRecord r)
+    {
+        var mats = s.sharedMaterials;
+        if (r?.mats == null) return mats;
+        if (mats.Length < r.mats.Length) Array.Resize(ref mats, r.mats.Length);
+        for (int i = 0; i < r.mats.Length; i++)
+        {
+            var saved = Load<Material>(r.mats[i]);
+            if (saved) mats[i] = saved; // keep later assignments, including new slots and deleted originals
+        }
+        return mats;
+    }
+
+    static void Restore(Transform root, SkinnedMeshRenderer s, SkinRecord r, Material[] mats = null)
+    {
+        (s.rootBone, s.probeAnchor) = Anchors(root, s, r);
+        s.updateWhenOffscreen = r.offscreen; s.localBounds = new Bounds(r.boundsCenter, r.boundsSize);
+        s.sharedMaterials = mats ?? Materials(s, r);
+    }
+
+    static bool CopyName(string path, string name)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        int i = path.LastIndexOf('/');
+        var leaf = path.Substring(i + 1);
+        return name == leaf || name == $"{leaf} ({(i < 0 ? "root" : path.Substring(0, i).Replace("/", " - "))})";
+    }
+
+    // The avatar's own record first. Its toggle clip only helps after a rename (avatars can share clips).
+    static string RecordFile(GameObject avatar)
+    {
+        var file = $"{WorkRoot}/{Safe(avatar.name.Replace("(Clone)", "").Trim())}/install-record.json";
+        var on = System.IO.File.Exists(file) ? null : PortalMenu.ToggleClip(avatar, "Portal/Portal On");
+        return on ? System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(on))) + "/install-record.json" : file;
+    }
+
+    static Dictionary<SkinnedMeshRenderer, SkinRecord> WholeRecords(GameObject avatar, Transform rig,
+        out List<(Transform container, SkinnedMeshRenderer wearer, SkinnedMeshRenderer copy)> retire)
+    {
+        retire = new();
+        var rows = new Dictionary<SkinnedMeshRenderer, SkinRecord>();
+        var root = avatar.transform;
+        var wearers = PortalBuilder.Wearers(root, rig);
+        var whole = wearers.Where(PortalBuilder.Whole).ToList();
+        var containers = PortalExits.Copies(rig);
+        bool Orphan(SkinnedMeshRenderer c) => PortalBuilder.Whole(c) && !wearers.Any(w => w.sharedMesh == c.sharedMesh);
+        if (whole.Count == 0 && !containers.Any(t => t.GetComponentsInChildren<SkinnedMeshRenderer>(true).Any(Orphan))) return rows;
+        var records = new List<SkinRecord>();
+        try
+        {
+            var file = RecordFile(avatar);
+            if (System.IO.File.Exists(file)) records = JsonUtility.FromJson<InstallRecord>(System.IO.File.ReadAllText(file)).skins ?? records;
+        }
+        catch (Exception) { } // Missing or unreadable record: use the renderer transform.
+        var copies = retire;
+        foreach (var container in containers)
+        {
+            var pairs = PortalBuilder.CopyPairs(container, wearers, root);
+            foreach (var p in pairs) if (whole.Contains(p.Key)) copies.Add((container, p.Key, p.Value));
+            // A rename loses the path. Only a unique spare copy can tell us the old name.
+            var free = container.GetComponentsInChildren<SkinnedMeshRenderer>(true).Except(pairs.Values).ToList();
+            var missing = whole.Where(w => !pairs.ContainsKey(w)).ToLookup(w => w.sharedMesh);
+            foreach (var g in free.GroupBy(c => c.sharedMesh))
+            {
+                var owner = g.Count() == 1 && missing[g.Key].Count() == 1 ? missing[g.Key].First() : null;
+                foreach (var c in g.Where(c => Orphan(c) || whole.Any(w => w.sharedMesh == c.sharedMesh)))
+                    copies.Add((container, owner, c));
+            }
+        }
+        foreach (var s in whole)
+        {
+            var path = AnimationUtility.CalculateTransformPath(s.transform, root);
+            rows[s] = null;
+            try
+            {
+                rows[s] = records.SingleOrDefault(r => r.path == path)
+                    ?? records.SingleOrDefault(r => copies.Any(n => n.wearer == s && CopyName(r.path, n.copy.name)));
+            }
+            catch (Exception) { } // ambiguous or damaged record
+        }
+        return rows;
+    }
+
+    internal static Dictionary<SkinnedMeshRenderer, (Transform pivot, Material[] mats)> PreviewWhole(Transform rig)
+    {
+        var root = rig.parent;
+        var preview = new Dictionary<SkinnedMeshRenderer, (Transform, Material[])>();
+        foreach (var pair in WholeRecords(root.gameObject, rig, out var copies))
+        {
+            var s = pair.Key;
+            var row = pair.Value;
+            preview[s] = default;
+            if (row == null) continue;
+            try
+            {
+                var bone = Anchors(root, s, row).bone;
+                if (bone ? bone.IsChildOf(rig) || !PortalRigid.Unique(bone, root) : !string.IsNullOrEmpty(row.rootBone)) continue;
+                preview[s] = (bone ? bone : s.transform, BuildMaterials(s, row, copies));
+            }
+            catch (Exception) { }
+        }
+        return preview;
+    }
+
+    internal static void RestoreWhole(GameObject avatar, Transform rig)
+    {
+        var root = avatar.transform;
+        var rows = WholeRecords(avatar, rig, out var retire);
+        var whole = new List<SkinnedMeshRenderer>();
+        var candidates = rows.Keys.ToList();
+        if (rows.Count > 0 && rows.Count == PortalBuilder.Wearers(root, rig).Count)
+        {
+            var selected = new HashSet<Renderer>(PortalRigid.Selected(rig));
+            var keep = candidates.Where(s => !selected.Contains(s)).ToList();
+            if (keep.Count > 0) Debug.LogWarning("[Portal] Kept the only available portal bodies (parts without bones): " +
+                string.Join(", ", keep.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root))));
+            candidates.RemoveAll(s => !selected.Contains(s));
+            if (candidates.Count == 0) return;
+        }
+        foreach (var s in candidates)
+        {
+            var path = AnimationUtility.CalculateTransformPath(s.transform, root);
+            var mats = BuildMaterials(s, rows[s], retire).Select(m => PortalSwapBuild.UncutOrKeep(m, path)).ToArray();
+            if (rows[s] != null) Restore(root, s, rows[s], mats);
+            else
+            {
+                s.rootBone = null;
+                s.sharedMaterials = mats;
+                Debug.LogWarning($"[Portal] Echo has no install record for '{path}'. If it's in the wrong place, set its Root Bone again (Skinned Mesh Renderer), then build again.");
+            }
+            whole.Add(s);
+        }
+        var kept = rows.Keys.Except(whole).ToList();
+        foreach (var entry in retire.GroupBy(x => x.container))
+        {
+            var hide = entry.Where(p => p.wearer ? !kept.Contains(p.wearer) :
+                !kept.Any(s => s.sharedMesh == p.copy.sharedMesh)).Select(p => p.copy).ToList();
+            if (hide.Count == 0) continue;
+            foreach (var c in hide)
+            {
+                c.gameObject.SetActive(false); c.forceRenderingOff = true;
+                c.sharedMesh = null; c.rootBone = null; c.sharedMaterials = Array.Empty<Material>();
+            }
+            try { PortalGuides.Unlink(entry.Key, hide, false); }
+            catch (Exception e) { Debug.LogWarning("[Portal] Could not clear old face links: " + e.Message); }
+        }
+        if (whole.Count > 0) Debug.LogWarning($"[Portal] Parts without bones stay whole by default. {PortalRigid.How} Parts: " +
+            string.Join(", ", whole.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root))));
+    }
+
     public static string Remove(GameObject root)
     {
         var work = WorkFolder(root);
@@ -163,10 +338,7 @@ public static class PortalInstaller
             {
                 var t = root.transform.Find(r.path); var s = t ? t.GetComponent<SkinnedMeshRenderer>() : null;
                 if (!s) continue;
-                s.sharedMaterials = r.mats.Select(Load<Material>).ToArray();
-                s.rootBone = r.rootBone == null ? null : root.transform.Find(r.rootBone);
-                s.probeAnchor = r.probe == null ? null : root.transform.Find(r.probe);
-                s.updateWhenOffscreen = r.offscreen; s.localBounds = new Bounds(r.boundsCenter, r.boundsSize);
+                Restore(root.transform, s, r);
                 EditorUtility.SetDirty(s); skins++;
             }
             var list = FullControllers(root).ToList();
@@ -221,8 +393,11 @@ public static class PortalInstaller
         if (string.IsNullOrEmpty(r)) return null;
         var parts = r.Split(':');
         var path = AssetDatabase.GUIDToAssetPath(parts[0]);
+        if (string.IsNullOrEmpty(path) || parts.Length < 2) return null;
         foreach (var o in AssetDatabase.LoadAllAssetsAtPath(path))
             if (o is T t && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(o, out string _, out long id) && id.ToString() == parts[1]) return t;
+        // a reimported FBX can renumber its materials: only a single one is sure to be the right one
+        if (typeof(T) == typeof(Material) && AssetDatabase.LoadAllAssetsAtPath(path).Count(o => o is Material) != 1) return null;
         return AssetDatabase.LoadAssetAtPath<T>(path);
     }
 

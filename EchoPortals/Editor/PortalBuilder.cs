@@ -48,11 +48,47 @@ public static class PortalBuilder
     }
 
     // the copy name for a new portal body; taken = copy names already in use (null = none free: same path as another skin)
-    static string NewCopyName(SkinnedMeshRenderer s, Transform root, HashSet<string> taken)
+    internal static string NewCopyName(Renderer s, Transform root, HashSet<string> taken)
     {
         if (taken.Add(s.name)) return s.name;
         var q = QualifiedName(s.transform, root);
         return taken.Add(q) ? q : null;
+    }
+
+    // Pair renderers by identity first. Even below duplicate siblings a complete clip path
+    // may identify just one body. Only a collision at that full path loses the direct binding.
+    internal static Dictionary<string, SkinnedMeshRenderer> ByPath(Transform root, IEnumerable<SkinnedMeshRenderer> skins) =>
+        skins.GroupBy(s => AnimationUtility.CalculateTransformPath(s.transform, root))
+            .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First());
+
+    internal static List<SkinnedMeshRenderer> Wearers(Transform root, Transform rig) =>
+        root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig)).ToList();
+
+    // The outer gate reserves the installed copy name. Each ancestor owns one activeSelf,
+    // leaving the leaf's GameObject and renderer switches independent.
+    internal static Transform ParentGates(Transform container, string name,
+        IEnumerable<Transform> sources, Action<Transform, Transform> record, int sibling = -1)
+    {
+        var parent = container;
+        foreach (var source in sources)
+        {
+            var gate = new GameObject(parent == container ? name : "Parent");
+            gate.transform.SetParent(parent, false);
+            if (parent == container && sibling >= 0) gate.transform.SetSiblingIndex(sibling);
+            gate.SetActive(source.gameObject.activeSelf);
+            record(source, gate.transform);
+            parent = gate.transform;
+        }
+        return parent;
+    }
+
+    // Also works after build records expire. A gated copy has a single branch ending in the same name.
+    internal static SkinnedMeshRenderer CopySkin(Transform t)
+    {
+        if (!t) return null;
+        var skin = t.GetComponentInChildren<SkinnedMeshRenderer>(true);
+        return skin && (skin.sharedMesh || !skin.forceRenderingOff) && skin.name == t.name ? skin : null;
     }
 
     // wearer portal body -> its copy renderer in one copy container (an exit's, clone's, twin's or reverse copy's "Copy").
@@ -75,10 +111,18 @@ public static class PortalBuilder
             foreach (var w in list)
             {
                 if (!recorded.TryGetValue(w, out var cs)) continue;
-                var c = cs.FirstOrDefault(x => x && x.transform.parent == copyRoot);
+                var c = cs.FirstOrDefault(x => x && x.transform.IsChildOf(copyRoot));
                 if (c && claimed.Add(c)) pairs[w] = c;
             }
-        SkinnedMeshRenderer At(string n) { var t = copyRoot.Find(n); var c = t ? t.GetComponent<SkinnedMeshRenderer>() : null; return c && !claimed.Contains(c) ? c : null; }
+        // A rigid copy can sit below several independent parent switches.
+        foreach (var w in list.Where(w => !pairs.ContainsKey(w)))
+        {
+            var c = PortalRigid.Copy(w, copyRoot);
+            if (c && claimed.Add(c)) pairs[w] = c;
+        }
+        // Match a literal child name, never interpret a slash as a path into another copy.
+        var free = copyRoot.Cast<Transform>().Select(CopySkin).Where(c => c).ToList();
+        SkinnedMeshRenderer At(string n) => free.FirstOrDefault(c => c.name == n && !claimed.Contains(c));
         foreach (var w in list.Where(w => !pairs.ContainsKey(w)))
         {
             var c = At(QualifiedName(w.transform, root));
@@ -93,7 +137,6 @@ public static class PortalBuilder
             if (w && claimed.Add(c)) pairs[w] = c;
         }
         // an unclaimed copy of that name (plain or qualified) and mesh, in sibling order
-        var free = copyRoot.Cast<Transform>().Select(t => t.GetComponent<SkinnedMeshRenderer>()).Where(c => c).ToList();
         foreach (var w in list.Where(w => !pairs.ContainsKey(w) && w.sharedMesh))
         {
             var c = free.FirstOrDefault(x => !claimed.Contains(x) && x.sharedMesh == w.sharedMesh && (x.name == w.name || x.name.StartsWith(w.name + " (", StringComparison.Ordinal)));
@@ -168,12 +211,21 @@ public static class PortalBuilder
         var copies = new Dictionary<Material, Material>();
         Material PortalMat(Material m) => PortalMatCopy(m, matFolder, copies);
 
-        var skins = CandidateSkins(root).ToList();
+        var skins = CandidateSkins(root).OrderBy(Whole).ToList();
+        bool onlyBoneless = false;
         var portalSkins = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         var names = new HashSet<string>();
         var sdf = new Dictionary<Material, Quaternion>();
         foreach (var s in skins)
         {
+            if (Whole(s) && !onlyBoneless)
+            {
+                if (portalSkins.Count > 0) break;
+                onlyBoneless = true;
+                var cant = skins.Where(x => Whole(x) && !IsSpsPlug(x.transform, root.transform))
+                    .SelectMany(x => x.sharedMaterials).Where(m => m).Distinct().Select(PortalPoiyomi.CantLock).FirstOrDefault(w => w != null);
+                if (cant != null) throw new InvalidOperationException(cant);
+            }
             // copies are found by name (mirror, check, swaps): a second skin with the same name gets a qualified copy name
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
             ReportUnsupported(report, s);
@@ -198,7 +250,10 @@ public static class PortalBuilder
         }
 
         var rigid = RigidParts(root).Select(r => AnimationUtility.CalculateTransformPath(r.transform, root.transform) + (ActiveUnder(r.transform, root.transform) && r.enabled ? "" : " (off)")).ToList();
-        if (rigid.Count > 0) report.AppendLine($"WARNING {rigid.Count} rigid part(s) don't go through the portal: they stay whole on you and the copy doesn't have them, because they are plain Mesh Renderers and Echo cuts skinned meshes only: " +
+        if (onlyBoneless) report.AppendLine("WARNING Only parts without bones can be cut. Installed as portal bodies: " +
+            string.Join(", ", portalSkins.Select(p => AnimationUtility.CalculateTransformPath(p.skin.transform, root.transform))));
+        else ReportWhole(root, report);
+        if (rigid.Count > 0) report.AppendLine($"WARNING {rigid.Count} rigid part(s) stay whole by default. {PortalRigid.How} Parts: " +
             string.Join(", ", rigid.Take(8)) + (rigid.Count > 8 ? $" (+{rigid.Count - 8} more)" : ""));
 
         // rig
@@ -308,21 +363,45 @@ public static class PortalBuilder
     static bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
     internal static IEnumerable<SkinnedMeshRenderer> CandidateSkins(GameObject root) =>
         root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh && !EditorOnly(s.transform));
-    // ... minus SPS toys, which stay normal skins on the wearer
-    internal static IEnumerable<SkinnedMeshRenderer> BodySkins(GameObject root) => CandidateSkins(root).Where(s => !IsSpsPlug(s.transform, root.transform));
+    // An optimized Animator can still skin a mesh with an empty bones array.
+    internal static bool Whole(SkinnedMeshRenderer s) => s.sharedMesh &&
+        (s.bones.Length == 0 || !s.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.BlendWeight) &&
+            !s.sharedMesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.BlendIndices)) &&   // one bone per vertex: Unity stores the indices alone
+        s.GetComponentInParent<Animator>(true)?.hasTransformHierarchy != false;
 
-    // Rigid parts (a plain Mesh Renderer on a bone: glasses, horns, a back plate, a rifle scope): the portal cut needs a skinned
-    // mesh, so they stay whole on you and the copy doesn't have them. Only parts with a Poiyomi or lilToon material are
-    // named (not particle quads, screens and the like), and not SPS toys.
-    internal static List<MeshRenderer> RigidParts(GameObject root)
+    // Modular Avatar may have added a bone since we disabled the old copies.
+    internal static List<SkinnedMeshRenderer> WholeParts(GameObject avatar, Transform rig) =>
+        CandidateSkins(avatar).Where(s => (!rig || !s.transform.IsChildOf(rig) && (!s.rootBone || !s.rootBone.IsChildOf(rig))) &&
+            (Whole(s) || PortalRootBones.RecordedWhole(avatar.transform, s))).ToList();
+
+    internal static List<SkinnedMeshRenderer> ReportWhole(GameObject avatar, StringBuilder report)
+    {
+        var rig = avatar.transform.Find(RigName);
+        var parts = WholeParts(avatar, rig);
+        if (parts.Count > 0) report.AppendLine($"WARNING Parts without bones stay whole by default. {PortalRigid.How} Parts: " +
+            string.Join(", ", parts.Select(s => AnimationUtility.CalculateTransformPath(s.transform, avatar.transform))));
+        return parts;
+    }
+    internal static HashSet<string> RetiredPaths(Transform root)
+    {
+        var rig = root.Find(RigName);
+        if (!rig) return new();
+        return new HashSet<string>(PortalExits.Copies(rig).SelectMany(t => t.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            .Where(c => !c.sharedMesh && c.forceRenderingOff).Select(c => AnimationUtility.CalculateTransformPath(c.transform, root)));
+    }
+    // ... minus SPS toys, which stay normal skins on the wearer
+    internal static IEnumerable<SkinnedMeshRenderer> BodySkins(GameObject root) => CandidateSkins(root).Where(s => !Whole(s) && !IsSpsPlug(s.transform, root.transform));
+
+    // Planner lists even unsupported parts. Keep the shorter list for install and check warnings.
+    internal static List<MeshRenderer> RigidParts(GameObject root, bool all = false)
     {
         var rig = root.transform.Find(RigName);
         return root.GetComponentsInChildren<MeshRenderer>(true).Where(r => !(rig && r.transform.IsChildOf(rig)) && !EditorOnly(r.transform)
-            && r.GetComponent<MeshFilter>() is MeshFilter f && f && f.sharedMesh && !IsSpsPlug(r.transform, root.transform)
-            && r.sharedMaterials.Any(m => PortalShaders.Named(m) != null)).ToList();
+            && r.GetComponent<MeshFilter>() is MeshFilter f && f && f.sharedMesh && (all || !IsSpsPlug(r.transform, root.transform)
+            && r.sharedMaterials.Any(m => PortalShaders.Named(m) != null))).ToList();
     }
 
-    static bool IsSpsPlug(Transform t, Transform root)
+    internal static bool IsSpsPlug(Transform t, Transform root)
     {
         if (SpsPlug == null) return false;
         for (var x = t; x && x != root; x = x.parent) if (x.GetComponent(SpsPlug)) return true;
@@ -415,7 +494,7 @@ public static class PortalBuilder
         var sdf = new Dictionary<Material, Quaternion>();
         foreach (var s in root.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (!s.sharedMesh || s.transform.IsChildOf(rig) || EditorOnly(s.transform) || s.rootBone == frameA) continue;
+            if (!s.sharedMesh || s.transform.IsChildOf(rig) || EditorOnly(s.transform) || s.rootBone == frameA || Whole(s)) continue;
             var path = AnimationUtility.CalculateTransformPath(s.transform, root.transform);
             if (names != null && !names.Contains(s.name) && !names.Contains(path)) continue;
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
@@ -535,7 +614,7 @@ public static class PortalBuilder
         }
     }
 
-    static void Setup(SkinnedMeshRenderer r, Material[] mats, Transform frame, Transform probe)
+    internal static void Setup(SkinnedMeshRenderer r, Material[] mats, Transform frame, Transform probe)
     {
         r.sharedMaterials = mats;
         r.rootBone = frame;

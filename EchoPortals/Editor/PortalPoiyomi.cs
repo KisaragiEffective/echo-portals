@@ -32,6 +32,9 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     // 0.2.5 and older: the cut was Poiyomi's own Dissolve (a negative spherical radius = ring-limited, which only Echo
     // sets). Migration only. A legacy copy that a later Echo tagged still counts: its dissolve still cuts.
     public static bool LegacyCut(Material m) => m && DissolveCut(m);
+    // Thry can bake these values into the shader and hide them from HasProperty.
+    internal static bool LockedLegacy(Material m) => Locked(m) && SavedFloat(m, "_SphericalDissolveRadius") < 0
+        && SavedFloat(m, "_EnableDissolve") == 1;
     static bool DissolveCut(Material m) =>
         m.HasProperty("_SphericalDissolveRadius") && m.GetFloat("_SphericalDissolveRadius") < 0
         && m.HasProperty("_EnableDissolve") && m.GetFloat("_EnableDissolve") == 1;
@@ -543,13 +546,16 @@ public static class PortalLegacy
 
     // build step (90, before the material swap conversion and Thry's lock): every legacy copy on the avatar's renderers and
     // in its material swaps is replaced by an upgraded build copy; returns null if there were none
-    public static string UpgradeForBuild(GameObject avatar)
+    public static string UpgradeForBuild(GameObject avatar) => UpgradeForBuild(avatar, null);
+
+    internal static string UpgradeForBuild(GameObject avatar, Action<Func<Material, Material>> beforeClips)
     {
         var root = avatar.transform;
         var d = avatar.GetComponent<VRC.SDK3.Avatars.Components.VRCAvatarDescriptor>();
         var renderers = avatar.GetComponentsInChildren<Renderer>(true);
         var clips = d ? PortalBuildClips.Clips(d) : new AnimationClip[0];
-        bool IsSwap(EditorCurveBinding b) => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
+        var retired = PortalBuilder.RetiredPaths(root);
+        bool IsSwap(EditorCurveBinding b) => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal) && !retired.Contains(b.path);
         var found = new HashSet<Material>();
         var wears = new Dictionary<string, HashSet<Material>>();   // renderer path -> the legacy copies it wears or is swapped to
         void Wears(string path, Material m) { found.Add(m); if (!wears.TryGetValue(path, out var set)) wears[path] = set = new HashSet<Material>(); set.Add(m); }
@@ -563,7 +569,7 @@ public static class PortalLegacy
         foreach (var clip in clips)
             foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(IsSwap))
                 foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m && IsLegacy(m)) Wears(b.path, m);
-        if (found.Count == 0) return null;
+        if (found.Count == 0) { beforeClips?.Invoke(null); return null; }
 
         var l = new Lookup(); var done = new Dictionary<Material, Material>(); var lost = new List<string>(); int sps = 0;
         foreach (var legacy in found.OrderBy(m => AssetDatabase.GetAssetPath(m), StringComparer.Ordinal))
@@ -591,6 +597,8 @@ public static class PortalLegacy
             slots += mats.Count(m => m && done.ContainsKey(m));
             r.sharedMaterials = mats.Select(Up).ToArray();
         }
+        // Rigid preflight needs the upgraded keys before this first possible write to the clip cache.
+        beforeClips?.Invoke(Up);
         if (d)
         {
             var map = PortalBuildClips.MapFor(avatar);
