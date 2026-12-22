@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**Status: v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
+**This is v0.2.7.** The portal cut now follows your avatar's size: in Unity tests it stayed at the ring when we changed the size. Height changes in VRChat still need testing. It also names the rigid parts that don't go through the portal, gives fewer false warnings about materials fading out, and leaves an outfit part alone when it can't match its bones. **New in v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
@@ -26,7 +26,7 @@ This is still an early prototype. Back up your project before you install.
   eyes of the copy that comes out of the orange one. It's a flat picture in front of your eyes (no 3D depth in VR).
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
-- **Size** slider: ring radius from 15 cm to 1.2 m (default 30 cm). The cut grows and shrinks with them.
+- **Size** sets the ring radius from 15 cm to 1.2 m at scale 1 (default 30 cm). The rings and cut scale with your avatar.
 - **SPS through the portal** (if your avatar has VRCFury SPS sockets or plugs): a socket or plug whose tip goes into the
   blue ring moves over to the copy as a whole, so other people's toys (and your own, through the portal) work with
   it there. The copy counts as a separate SPS player, like a second avatar.
@@ -50,7 +50,7 @@ This is still an early prototype. Back up your project before you install.
 Find your setup. "Works" means it passed our tests in Unity. In VRChat itself, only the Marshmallow PB fix has been tested
 so far.
 
-| Your avatar | v0.2.4 | v0.2.6 |
+| Your avatar | v0.2.4 | v0.2.6 and v0.2.7 |
 |---|---|---|
 | Outfit attached with Modular Avatar whose bones are renamed (prefix or suffix) | broken: the outfit stretches on the copy | works |
 | Outfit attached with Modular Avatar that has extra bones of its own | can sit far off on the copy, mostly when an extra bone shares a name with one of your avatar's bones | works (if an extra bone shares a name with one of your avatar's bones: after Remove + Install) |
@@ -60,6 +60,10 @@ so far.
 | Write defaults mixed on and off | broken: Echo's menu toggles don't turn off | works in the setups we tested; if Echo warns about toggles it can't cover, follow the warning |
 | Poiyomi with your own Dissolve animations (fades, wipes) | broken: they stop working | works |
 | Blue ring cutting your own body after Portal Off and On | broken on some avatars | works |
+| Avatar scaled in Unity (height changes in VRChat are probably affected too, not confirmed) | the cut can miss the ring | v0.2.6: the cut can miss the ring. **v0.2.7: works in our Unity tests** |
+
+We repeated some of these tests on v0.2.7;
+[STATUS.md](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md) has the details.
 
 **Remove + Install**
 
@@ -134,8 +138,7 @@ Installed through VCC or ALCOM? Update it there and don't import the `.unitypack
 
 To update a copied install, replace those two folders (and `LICENSE.txt`). **Keep `Assets/EchoPortals/Generated`**.
 An install from 0.1 keeps working after the update. To get the Size slider, Arrows and Clone view on it,
-remove Echo Portals from the avatar and install it again. An install from 0.1 with lilToon on a portal part
-(resting or swapped in by a menu) stops the build and asks for that reinstall.
+remove Echo Portals from the avatar and install it again.
 
 ## Install on your avatar
 
@@ -159,11 +162,12 @@ it saves `install-record.json` there, so it can be removed again.
    - your own Poiyomi Dissolve animations on portal parts (an INFO line: they play on the copy too);
    - install files from 0.2.5 or older that still need the upgrade (a LEGACY line, see [Updating](#updating-from-025-or-older));
    - clothing a menu can show that isn't set up for the portal;
+   - rigid parts that don't go through the portal (a RIGID PARTS line, see [Known limits](#known-limits));
    - toggles that would fight over the copy.
 
 ## Upload
 
-Upload as usual from the VRChat SDK panel. If something would come out broken, the build stops with an error that
+Upload as usual from the VRChat SDK panel. If Echo detects one of the following errors, the build stops with an error that
 starts with `[Portal]` or `[Echo Portals]` and nothing is uploaded. That happens when:
 
 - d4rk Avatar Optimizer is set to optimize the avatar (see Requirements);
@@ -243,13 +247,14 @@ VRCFury records defaults. **The files stay upgraded even if the build fails late
 files see the change. If you changed Dissolve, render mode or render queue on one of these install materials yourself, the
 upgrade replaces that with your original material's setting. The backup keeps your version.
 
-Check the log for skipped materials. Echo tries copies later in the build, including for materials already
-patched for SPS. Locked materials with renamed animated properties, and Echo materials you took from another avatar's
-install (shared hair, for example), may still fade out; the log names them. To fix them, select the avatar in edit mode
-and run **Tools > Echo Portals > Upgrade materials** once. If a material is still listed after that, install Echo Portals
-again on this avatar.
+Some files are left as they were, for example materials already patched for SPS, locked materials with renamed animated
+properties, and Echo materials you took from another avatar's install (shared hair, for example). Echo
+upgrades copies of these materials during the build. It warns ("may still fade out") if an animation may still use a value
+from the old portal cut. It can't see every case. If a part fades out, or is named there,
+select the avatar in edit mode and run **Tools > Echo Portals > Upgrade materials** once. If that doesn't help, install
+Echo Portals again on this avatar.
 
-**Check every skipped material on your avatar in play mode.** For those, the build works on its own copy: it uses the
+**Check those materials on your avatar in play mode** (the build log names them). For its own copy, the build uses the
 original it finds, or turns off Dissolve if it finds none. In rare cases (shared materials, parts replaced since the
 install) it finds the wrong original, and the part shows that one's Dissolve, render mode and queue.
 
@@ -312,18 +317,22 @@ but they still count toward the performance rank.
 
 ## Known limits
 
+- Use the same positive scale on all three axes of the avatar and its parents. Uneven scaling can put the cut outside the ring.
+  Modular Avatar 1.18.7 can shrink an avatar in play mode when it sits under a scaled object: move it out of that object first.
+- If Echo warns that the cut can't follow height changes, it will still work at the uploaded height. If the warning names
+  `ScaleFactor`, change that FX parameter to Float.
 - Unsupported materials, including [specialized lilToon variants](#about-liltoon), stay visible on the
   wearer and disappear from portal copies. Check the install report for the shader names.
+- **Rigid parts don't go through yet.** Rigid parts such as glasses and horns (a plain *Mesh Renderer*, not a *Skinned Mesh
+  Renderer*) stay whole on you and are missing from the copy. The installer lists up to eight parts with Poiyomi or
+  lilToon materials. The play-mode check lists the ones it finds that can be shown.
 - One way at a time: in through blue, out through orange (*Swap direction* turns them around). With full portaling
   added, the orange ring also takes you back out of the blue one, but only one ring works at a time.
 - Extra orange exits don't follow *Swap direction*.
-- **With the portal on, other people only see you within 25 m of the blue ring.** Farther away you vanish for them (you
-  still see yourself) until you switch the portal off or place the blue ring near you again. The rings stay where you
-  last placed them, or where you loaded in if you haven't placed them yet, so switch Portal On and then place the rings
-  where you are; switch it off before you walk away. The copies, clone and twin are seen up to 25 m from their own ring.
-  With the portal off you're always visible (before 0.2.4 you were invisible to others with the portal off; a new
-  upload fixes that, no reinstall needed). Why: others see you by your portal meshes' bounds, a 50 m cube around the
-  ring (VRChat ignores Update When Offscreen for them), so people near you also draw you when you're behind them.
+- **Switch the portal off before walking away.** While it's on, you can disappear for others beyond 25 m
+  from the blue ring at scale 1. Place the ring near you again or switch the portal off to come back into view.
+  Each copy, clone and twin has the same limit around its own ring. VRChat uses a box around each ring
+  (50 m across at scale 1) to decide when others see you. With the portal off, the box follows your head.
 - Poiyomi SDF face shading (Lighting mode SDF) follows your head while the portal is off (before installing it followed
   the mesh's own root bone; both match in the pose you installed in): the installer turns its forward / left directions
   into the portal's space (installed before 0.2.4: install again). While the portal is on, and

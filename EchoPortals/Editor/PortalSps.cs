@@ -333,7 +333,7 @@ public static class PortalSps
     // VRCFury has already given the whole avatar one write-defaults setting, and these layers come after it: they take the
     // same one. Left off on an avatar built with them on, Portal On's pose stayed after Portal Off. Additive layers and direct
     // blend trees are always on, so they don't count; an avatar that is mixed anyway gets off, as before.
-    static bool WriteDefaults(AnimatorController fx)
+    internal static bool WriteDefaults(AnimatorController fx)
     {
         bool Direct(Motion m) => m is BlendTree t && (t.blendType == BlendTreeType.Direct || t.children.Any(c => Direct(c.motion)));
         return !fx.layers.Where(l => l.stateMachine && l.blendingMode != AnimatorLayerBlendingMode.Additive)

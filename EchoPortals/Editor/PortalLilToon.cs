@@ -93,7 +93,8 @@ internal sealed class PortalLilToon : IPortalShaderBackend
         EditorUtility.SetDirty(copy);
     }
 
-    public Material PatchAtBuild(Material m) => null; // already compiled with the cut
+    // Already compiled with the cut. Size and avatar scale belong on a build copy, never on the shared original.
+    public Material PatchAtBuild(Material m, string path) => PortalBuildClips.Reuse(m, path);
     public bool OwnsCurve(string property) => property == "material." + CopyProp || PortalShaders.SharedControl(property);
     public bool SuffixBroken(Material m, string property) => false;
     public string Describe(Material m) => Unsupported(m) ? "  <- lilToon variant: can't be cut yet" : "";

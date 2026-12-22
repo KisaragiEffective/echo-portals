@@ -1,4 +1,5 @@
-// Echo Portals - ring cut for lilToon.
+// Echo Portals - ring cut for lilToon. Cut v7.
+// VRCFury reuses its SPS copy of this shader while the file length stays the same: change the length with every cut change.
 Shader "*LIL_SHADER_NAME*Multi" {
     Properties {
         lilProperties "Default"
@@ -6,7 +7,7 @@ Shader "*LIL_SHADER_NAME*Multi" {
         lilProperties "lilCustomShaderProperties.lilblock"
     }
     HLSLINCLUDE
-        #define LIL_CUSTOM_PROPERTIES float _PortalRingSize; float _PortalHide; float _PortalCopy;
+        #define LIL_CUSTOM_PROPERTIES float _PortalRingSize; float _PortalScale; float _PortalHide; float _PortalCopy;
     ENDHLSL
     lilSubShaderInsert "lilCustomShaderInsert.lilblock"
     lilSubShaderTags { "Queue" = "Geometry" "RenderType" = "Opaque" }

@@ -9,12 +9,13 @@
 
     float EchoPortalClip(float3 p)
     {
-        float radius = 0.3 * lerp(0.5, 4.0, _PortalRingSize);
+        float radius = 0.3 * lerp(0.5, 4.0, _PortalRingSize) * _PortalScale;
         bool insideDisc = dot(p.xy, p.xy) <= radius * radius;
         // Echo turns the exit skeleton through 180 degrees about Y.
         // Undo that flip for the half-space test. The disc is unchanged.
         bool exitSide = _PortalCopy > 0.5;
-        float depth = exitSide ? 5.0 - p.z : p.z - 5.0;
+        float plane = 5.0 * _PortalScale;
+        float depth = exitSide ? plane - p.z : p.z - plane;
         bool through = depth >= 0.0 && insideDisc;
         if (_PortalHide >= 0.5 || through != exitSide) discard;
 

@@ -35,7 +35,7 @@ internal interface IPortalShaderBackend
     bool CanCut(Material unlocked, CutContext context);
     void EnableCut(Material copy, CutContext context);
     void MakeCopyVariant(Material wearer, Material copy, bool atBuild);
-    Material PatchAtBuild(Material m);   // null skips the late patch and its size fixup
+    Material PatchAtBuild(Material m, string path);
 
     bool OwnsCurve(string property);
     bool SuffixBroken(Material m, string property);
@@ -133,9 +133,10 @@ internal static class PortalShaders
         return true;
     }
 
-    // Size and Hide are Echo animations shared by the two sides. Copy is private to each material.
+    // Size, scale and hide are shared by the two sides. Copy is private to each material.
     public static bool SharedControl(string property) =>
-        property == "material." + PortalShaderPatch.SizeProp || property == "material." + PortalShaderPatch.HideProp;
+        property == "material." + PortalShaderPatch.ScaleProp || property == "material." + PortalShaderPatch.SizeProp
+        || property == "material." + PortalShaderPatch.HideProp;
 
     // Mirror and Check must agree about which curves belong to the cut. Since 0.2.6 both families own the same property
     // (_PortalCopy, private to each material); everything else, Poiyomi's Dissolve included, is the user's and mirrored.

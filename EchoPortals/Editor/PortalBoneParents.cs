@@ -37,6 +37,7 @@ public static class PortalBoneParents
         List<SkinnedMeshRenderer> bodies = null;
         HashSet<Transform> moving = null;
         var inserted = new SortedSet<string>(StringComparer.Ordinal);
+        var unmatched = new SortedSet<string>(StringComparer.Ordinal);   // copies with loose bones whose mesh no longer matches their wearer's
         foreach (var skeleton in skeletons)
         {
             var hipsCopy = skeleton.Find(hips.name);
@@ -100,14 +101,15 @@ public static class PortalBoneParents
             {
                 SkinnedMeshRenderer w = kv.Key, c = kv.Value;
                 var wb = w.bones; var cb = c.bones;
-                if (wb.Length != cb.Length || !cb.Contains(skeleton)) continue;
+                if (!cb.Contains(skeleton)) continue;
                 var wm = w.sharedMesh; var cm = c.sharedMesh;
-                bool sameMesh = wm && wm == cm;
+                if (!wm || !cm) continue;
+                bool sameMesh = wm == cm;
                 // a build tool's new mesh for the wearer (Modular Avatar / NDMF keep it in their generated assets): same vertices,
-                // same bone slots
-                bool refit = !sameMesh && wm && cm && wm.vertexCount == cm.vertexCount && wm.bindposes.Length == cm.bindposes.Length
-                    && wm.blendShapeCount == cm.blendShapeCount;
-                if (!sameMesh && !refit) continue;
+                // same bone slots, and every vertex on the same slots (a tool that reorders the bones keeps all the counts)
+                bool refit = !sameMesh && wm.vertexCount == cm.vertexCount && wm.bindposes.Length == cm.bindposes.Length
+                    && wm.blendShapeCount == cm.blendShapeCount && SameWeights(wm, cm);
+                if (wb.Length != cb.Length || !sameMesh && !refit) { unmatched.Add(c.name); continue; }
                 int n = 0;
                 for (int i = 0; i < wb.Length; i++)
                 {
@@ -123,12 +125,37 @@ public static class PortalBoneParents
                 if (refit && !BindposesEqual(wm, cm)) { c.sharedMesh = wm; meshes++; }
             }
         }
-        if (moved == 0 && made == 0 && rebound == 0 && meshes == 0) return null;
+        // information only: a bone slot that was already empty on your mesh, or a bone outside the hips, is loose too
+        var note = unmatched.Count == 0 ? "" : $"{string.Join(", ", unmatched)}: some of the copy's bones have no bone to follow, and another tool changed your mesh, " +
+            "so Echo can't match them here. If that part is stretched or sits far off on the copy, remove Echo Portals and install it again";
+        if (moved == 0 && made == 0 && rebound == 0 && meshes == 0) return note.Length > 0 ? "[Portal] bone parents: " + note : null;
+        if (note.Length > 0) note = "; " + note;
         if (moved == 0 && made == 0)
-            return $"[Portal] bone parents: copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "");
+            return $"[Portal] bone parents: copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "") + note;
         return $"[Portal] bone parents: a build tool changed your skeleton; {moved} copied bones moved to their bones' new parents, {made} bones in between copied ({string.Join(", ", inserted)})" +
             (rebound > 0 || meshes > 0 ? $"; copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "") : "") +
-            (outside > 0 ? $"; {outside} copied bones kept (their bones' parents are outside the hips)" : "");
+            (outside > 0 ? $"; {outside} copied bones kept (their bones' parents are outside the hips)" : "") + note;
+    }
+
+    // every vertex follows the same bone slots with the same weights. A mesh play mode can't read counts as the same (its
+    // counts already match; the upload build can read every mesh)
+    static bool SameWeights(Mesh a, Mesh b)
+    {
+        if (Application.isPlaying && !(a.isReadable && b.isReadable)) return true;
+        var na = a.GetBonesPerVertex(); var nb = b.GetBonesPerVertex();
+        var wa = a.GetAllBoneWeights(); var wb = b.GetAllBoneWeights();
+        if (na.Length != nb.Length || wa.Length != wb.Length) return false;
+        for (int i = 0; i < na.Length; i++) if (na[i] != nb[i]) return false;
+        for (int v = 0, start = 0; v < na.Length; start += na[v], v++)
+            for (int i = start; i < start + na[v]; i++)
+            {
+                // Unity sorts a vertex's bones by weight; equal weights can come in any order
+                bool found = false;
+                for (int j = start; j < start + na[v] && !found; j++)
+                    found = wa[i].boneIndex == wb[j].boneIndex && Mathf.Abs(wa[i].weight - wb[j].weight) <= 1e-4f;
+                if (!found) return false;
+            }
+        return true;
     }
 
     // the wearer bodies (their root bone is portal A's frame)

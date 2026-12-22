@@ -112,7 +112,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public static string CantLock(Material m) =>
         m && m.shader && !Locked(m) && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 && !PortalThry.CanLock(m.shader) && HasP2PDissolve(m)
             ? $"Thry can't lock <{m.shader.name}> ('{m.name}'), so Echo Portals can't add its portal cut (0.2.5 and older cut it with Poiyomi's Dissolve). " +
-              "Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 8 or newer, or Pro)"
+              "Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 9.3 or newer, or Pro 10 or newer)"
             : null;
     public bool CanCut(Material unlocked, CutContext context)
     {
@@ -153,17 +153,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     // copy, never the user's material (play mode, or a material Thry skipped). Made once per build (the rest-pose step,
     // 99840, reads the locked source too; BeginBuild clears it).
     static readonly Dictionary<Material, Material> lockedCopies = new Dictionary<Material, Material>();
-    internal static void BeginBuild() { lockedCopies.Clear(); pathOwner.Clear(); }
-    // cache file -> the material it was saved for in this build. Two different materials can get the same key (equal values,
-    // generated textures named by their contents) but still need different files (another rest-pose shader): number the second.
-    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();
-    static string Claim(string stem, Material m)
-    {
-        var path = stem + ".mat";
-        for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != m; n++) path = $"{stem} {n}.mat";
-        pathOwner[path] = m;
-        return path;
-    }
+    internal static void BeginBuild() => lockedCopies.Clear();
     internal static Material LockedSource(Material m)
     {
         if (Locked(m)) return m;
@@ -173,26 +163,24 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
             throw new Exception($"'{m.name}' is SPS-patched on an unlocked shader <{sh}> (an optimizer's lockdown?): Echo can only add the portal cut to Thry-locked Poiyomi. " +
                                 "Switch that optimizer's shader lockdown off for this avatar.");
         if (!PortalThry.CanLock(m.shader))
-            throw new Exception($"Thry can't lock <{sh}> ('{m.name}'), so Echo Portals can't add its portal cut. Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 8 or newer, or Pro).");
-        PortalPaths.Ensure(PortalPaths.BuildCache);
-        var src = PortalBuildClips.Reuse(m, Claim($"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)} (locked)", m));
+            throw new Exception($"Thry can't lock <{sh}> ('{m.name}'), so Echo Portals can't add its portal cut. Switch that material to a Poiyomi shader Thry can lock (Poiyomi Toon 9.3 or newer, or Pro 10 or newer).");
+        var src = PortalBuildClips.Reuse(m, PortalShaderPatch.MaterialPath(m, " (locked)"));
         KeepRenameSuffix(m, src);   // the file name must not change Thry's renamed property names
         if (!PortalThry.Lock(src) || !Locked(src))
             throw new Exception($"couldn't lock a copy of '{m.name}' ({m.shader.name})");
         return lockedCopies[m] = src;
     }
 
-    public Material PatchAtBuild(Material m)
+    public Material PatchAtBuild(Material m, string path)
     {
-        PortalPaths.Ensure(PortalPaths.BuildCache);
         var src = LockedSource(m);
         var shader = PortalShaderPatch.PatchedShader(src, PortalRestPose.Wants(m));
-        if (shader == src.shader) return src;
-        var c = PortalBuildClips.Reuse(src, Claim($"{PortalPaths.BuildCache}/{Safe(m.name)} {PortalBuildClips.Key(m)}", m));   // same file every build
+        var c = PortalBuildClips.Reuse(src, path);
+        if (shader == src.shader) return c;
         c.shader = shader;
         if (c.HasProperty(PortalShaderPatch.CopyProp))
         {
-            // Echo's own cut (v6): the side comes from the tag; the hide switch starts off (full portaling animates it)
+            // Echo's own cut: the side comes from the tag; the hide switch starts off (full portaling animates it)
             c.SetFloat(PortalShaderPatch.CopyProp, Side(m) == CopySide ? 1 : 0);
             c.SetFloat(PortalShaderPatch.HideProp, 0);
         }
@@ -202,8 +190,6 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         EditorUtility.SetDirty(c);
         return c;
     }
-
-    static string Safe(string s) => string.Concat(s.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
 
     // the cut's own properties only (as lilToon): the material's Dissolve is the user's again, so its curves reach the copies
     public bool OwnsCurve(string property) => property == "material." + PortalShaderPatch.CopyProp || PortalShaders.SharedControl(property);
@@ -564,10 +550,19 @@ public static class PortalLegacy
         var renderers = avatar.GetComponentsInChildren<Renderer>(true);
         var clips = d ? PortalBuildClips.Clips(d) : new AnimationClip[0];
         bool IsSwap(EditorCurveBinding b) => b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
-        var found = new HashSet<Material>(renderers.SelectMany(r => r.sharedMaterials).Where(IsLegacy));
+        var found = new HashSet<Material>();
+        var wears = new Dictionary<string, HashSet<Material>>();   // renderer path -> the legacy copies it wears or is swapped to
+        void Wears(string path, Material m) { found.Add(m); if (!wears.TryGetValue(path, out var set)) wears[path] = set = new HashSet<Material>(); set.Add(m); }
+        foreach (var r in renderers)
+        {
+            var old = r.sharedMaterials.Where(IsLegacy).ToList();
+            if (old.Count == 0) continue;
+            var path = AnimationUtility.CalculateTransformPath(r.transform, root);
+            foreach (var m in old) Wears(path, m);
+        }
         foreach (var clip in clips)
             foreach (var b in AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(IsSwap))
-                foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m && IsLegacy(m)) found.Add(m);
+                foreach (var k in AnimationUtility.GetObjectReferenceCurve(clip, b)) if (k.value is Material m && IsLegacy(m)) Wears(b.path, m);
         if (found.Count == 0) return null;
 
         var l = new Lookup(); var done = new Dictionary<Material, Material>(); var lost = new List<string>(); int sps = 0;
@@ -617,7 +612,74 @@ public static class PortalLegacy
             PortalBuildClips.Rewire(d, map);
         }
         AssetDatabase.SaveAssets();
-        return Summary(found.Count - lost.Count, lost, $" on build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")})");
+        return Summary(found.Count - lost.Count, lost, $" on build copies ({slots} renderer slots, {keys} swap keys{(sps > 0 ? $"; {sps} SPS plug material(s) SPS-patched again" : "")})") + Fading(wears, done, clips);
+    }
+
+    // VRCFury records resting values before this step runs. Where an animation uses a Dissolve property (or another one the old
+    // cut overwrote), the recorded value is the old cut's (0.2.5 or older), and playing it onto an upgraded material can fade
+    // the part out. A value animates the whole renderer, so a value recorded from one material reaches every material there.
+    // Best effort, for a warning only: it looks for keys at a legacy copy's own value, or at the 0.5 the old cut always set (a
+    // default-on toggle can have changed the material after VRCFury recorded it), where an upgraded material's value differs.
+    static string Fading(Dictionary<string, HashSet<Material>> wears, Dictionary<Material, Material> done, IEnumerable<AnimationClip> clips)
+    {
+        const string fix = "select the avatar in edit mode and run Tools > Echo Portals > Upgrade materials once.";
+        try
+        {
+            var fading = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var clip in clips)
+                foreach (var b in AnimationUtility.GetCurveBindings(clip))
+                {
+                    if (!b.propertyName.StartsWith("material._", StringComparison.Ordinal) || !wears.TryGetValue(b.path, out var mats)) continue;
+                    var name = b.propertyName.Substring("material.".Length); int dot = name.IndexOf('.');
+                    char part = dot < 0 ? ' ' : name[name.Length - 1];
+                    if (dot >= 0) name = name.Substring(0, dot);
+                    var hits = mats.Select(m => (m, plain: PlainName(m, name))).Where(x => Overwritten(x.plain)).ToList();
+                    if (hits.Count == 0) continue;
+                    var keys = AnimationUtility.GetEditorCurve(clip, b)?.keys;
+                    if (keys == null) continue;
+                    float? Old(Material m, string plain) => Value(m, name, part) ?? Value(m, plain, part);
+                    float? New(Material m, string plain) => done.TryGetValue(m, out var up) ? Value(up, name, part) ?? Value(up, plain, part) : null;
+                    bool Differs(float? x, float y) => x.HasValue && Mathf.Abs(x.Value - y) >= 1e-4f;
+                    foreach (var k in keys)
+                        // an old value...
+                        if (hits.Any(x => x.plain == "_DissolveAlpha" && Mathf.Abs(k.value - 0.5f) < 1e-4f || Old(x.m, x.plain) is float o && Mathf.Abs(o - k.value) < 1e-4f))
+                            // ...reaches every upgraded material on this renderer
+                            foreach (var x in hits) if (Differs(New(x.m, x.plain), k.value)) fading.Add(x.m.name);
+                }
+            return fading.Count == 0 ? "" : $"\nWARNING these parts may still fade out, because an animation may still use a value from the old portal cut: {string.Join(", ", fading)}. To fix them, " + fix;
+        }
+        catch (Exception e)
+        {
+            return $"\nWARNING couldn't check whether an animation still holds the old cut's Dissolve value ({e.Message}). If a part fades out, " + fix;
+        }
+    }
+
+    // Thry's renamed animated properties are <property>_<suffix> on a locked material: the property's own name
+    static string PlainName(Material m, string name)
+    {
+        foreach (var suffix in new[] { m.GetTag("thry_locked_rename_suffix", false, ""), m.GetTag("thry_rename_suffix", false, ""), m.name })
+        {
+            var end = "_" + Regex.Replace(suffix, "[^A-Za-z0-9_]", "");
+            if (end.Length > 1 && name.Length > end.Length + 1 && name.EndsWith(end, StringComparison.Ordinal)) return name.Substring(0, name.Length - end.Length);
+        }
+        return name;
+    }
+
+    // one animated number of a material (part = the curve's x/y/z/w/r/g/b/a, or ' '), or null when its shader has no such property
+    static float? Value(Material m, string prop, char part)
+    {
+        int i = m && m.shader ? m.shader.FindPropertyIndex(prop) : -1;
+        if (i < 0) return null;
+        int at = Math.Max("xyzw".IndexOf(part), "rgba".IndexOf(part));
+        switch (m.shader.GetPropertyType(i))
+        {
+            case UnityEngine.Rendering.ShaderPropertyType.Float:
+            case UnityEngine.Rendering.ShaderPropertyType.Range: return at < 0 ? m.GetFloat(prop) : (float?)null;
+            case UnityEngine.Rendering.ShaderPropertyType.Int: return at < 0 ? m.GetInteger(prop) : (float?)null;
+            case UnityEngine.Rendering.ShaderPropertyType.Color: return at < 0 ? (float?)null : m.GetColor(prop)[at];
+            case UnityEngine.Rendering.ShaderPropertyType.Vector: return at < 0 ? (float?)null : m.GetVector(prop)[at];
+            default: return null;
+        }
     }
 
     // VRCFury (-10000, before this step) SPS-patched a plug material on its locked shader. Restore() unlocks it, which
@@ -704,10 +766,10 @@ public static class PortalLegacy
             .SelectMany(w => AssetDatabase.FindAssets("t:Material", new[] { w + "/Mats" }).Select(AssetDatabase.GUIDToAssetPath))
             .Where(p => works.Contains(WorkOf(p))).Distinct().OrderBy(p => p, StringComparer.Ordinal)
             .GroupBy(WearerPath).Where(pair => pair.Key != null);
-        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var rerun = new List<string>(); var wornSkipped = new List<string>();
+        var l = new Lookup(); var blocked = new List<string>(); var missing = new List<string>(); var rerun = new List<string>(); var wornSkipped = new List<string>(); var wornFiles = new List<string>();
         var failed = new HashSet<Material>();
         var prepared = new List<(string path, Material legacy, Material up, Material group, bool missing)>();
-        int found = 0, n = 0, errors = 0;
+        int found = 0, n = 0, errors = 0, unsaved = 0;
         var backup = $"EchoPortalsBackup-{DateTime.Now:yyyyMMdd-HHmmss-fffffff}";
         if (!Path.GetFullPath("Assets").Replace('\\', '/').Equals(Application.dataPath, StringComparison.OrdinalIgnoreCase) || Directory.Exists(backup))
             throw new IOException("Can't create a new backup in the project folder.");
@@ -754,7 +816,7 @@ public static class PortalLegacy
                             throw new Skip("can't verify this is an install copy");
                         if (EditorUtility.IsDirty(legacy) || !AssetDatabase.IsOpenForEdit(legacy) || new FileInfo(path).IsReadOnly)
                             throw new Skip("read-only or has unsaved changes: it may still fade out. Save the project, make the file writable and build again");
-                        if (PortalPoiyomi.CantLock(legacy) != null) throw new Skip("Thry can't lock this shader: move this part to Poiyomi Toon 8 or newer, or Pro, then run Upgrade materials again");
+                        if (PortalPoiyomi.CantLock(legacy) != null) throw new Skip("Thry can't lock this shader: move this part to Poiyomi Toon 9.3 or newer, or Pro 10 or newer, then run Upgrade materials again");
                         if (building && WasSps(legacy)) throw new Skip("already patched for SPS");
                         var up = Restore(legacy, source, inPlace: true, building: building);
                         prepared.Add((path, legacy, up, group, !source));
@@ -763,6 +825,7 @@ public static class PortalLegacy
                 catch (Exception e)
                 {
                     if (group) failed.Add(group);
+                    if (onAvatar.Contains(pair.Key)) wornFiles.Add(file);
                     // another avatar's install file on a part its record doesn't know (shared hair)
                     if (e is RenamedProperties || e is OnlyByName && onAvatar.Contains(pair.Key)) rerun.Add(file);
                     else (onAvatar.Contains(pair.Key) ? wornSkipped : blocked).Add(file + " - " + (e is OnlyByName
@@ -772,6 +835,7 @@ public static class PortalLegacy
 
             // Finish every backup before the first write. Preserve relative paths and never replace an older copy.
             var ready = prepared.Where(x => !failed.Contains(x.group)).ToList();
+            wornFiles.AddRange(prepared.Where(x => failed.Contains(x.group) && onAvatar.Contains(WearerPath(x.path))).Select(x => Path.GetFileName(x.path)));
             foreach (var (path, _, _, _, _) in ready)
             {
                 var copy = backup + "/" + path;
@@ -798,7 +862,8 @@ public static class PortalLegacy
                 {
                     foreach (var item in group.Take(attempted))
                         if (!Rollback(item.path, item.legacy, backup + "/" + item.path)) errors++;
-                    blocked.Add(Path.GetFileName(group.First().path) + " - couldn't save the group: " + e.Message);
+                    blocked.Add(Path.GetFileName(group.First().path) + " - couldn't save the group: " + e.Message); unsaved++;
+                    wornFiles.AddRange(group.Where(x => onAvatar.Contains(WearerPath(x.path))).Select(x => Path.GetFileName(x.path)));
                     continue;
                 }
                 n += attempted;
@@ -813,13 +878,23 @@ public static class PortalLegacy
         if (missing.Count > 0) report += " Missing originals. Turned off Dissolve and kept other settings for " + string.Join(", ", missing.Distinct()) + ".";
         if (errors > 0) report += $" ERROR restoring {errors} material(s). See the Console for the backup files.";
         int skipped = found - n - errors;
+        if (building)
+        {
+            // what this avatar wears is upgraded on build copies later in this build (UpgradeForBuild), and only there it shows
+            // whether one can still fade out: that step warns. The rest are files this avatar doesn't wear.
+            var worn = wornFiles.Distinct().ToList();
+            if (skipped > 0) report += $" Left {skipped} file(s) as they were; Echo will try to upgrade copies of the materials this avatar uses later in the build" + (worn.Count > 0 ? $" ({string.Join(", ", worn)})." : ".");
+            if (blocked.Count > 0) report += " " + string.Join(" | ", blocked.Take(3));
+            if (errors + unsaved > 0) Debug.LogWarning(report); else Debug.Log(report);
+            if (errors > 0) throw new RestoreFailed($"{errors} install material(s) couldn't be upgraded or restored. Restore them from {backup}, then build again.");
+            return report;
+        }
         if (skipped > 0) report += $" Skipped {skipped}. Echo will try build copies later in the build.";
         if (wornSkipped.Count > 0) report += " On this avatar and may still fade out: " + string.Join(" | ", wornSkipped) + ".";
         if (blocked.Count > 0) report += " " + string.Join(" | ", blocked.Take(3));
         if (rerun.Count > 0) report += " These materials need the menu command and may still fade out (" + string.Join(", ", rerun.Distinct()) +
             "). To fix them, select the avatar in edit mode and run Tools > Echo Portals > Upgrade materials once.";
         if (n < found || missing.Count > 0 || blocked.Count + wornSkipped.Count > 0) Debug.LogWarning(report); else Debug.Log(report);
-        if (building && errors > 0) throw new RestoreFailed($"{errors} install material(s) couldn't be upgraded or restored. Restore them from {backup}, then build again.");
         return report;
     }
 

@@ -27,15 +27,17 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         catch (Exception e) { Debug.LogWarning($"[Portal] WARNING: couldn't check the write defaults{(resting ? "" : ", nothing changed")}. If Echo's toggles stay on after you switch them off: {FixDefaults} ({e})"); }
         try { Debug.Log(Follow(avatar, rig, resting)); }
         catch (Exception e) { PortalLog.Failed("portal-off follow", e); return false; }   // never upload a portal that hides you from others
-        int fixedCount = 0;
+        var bodies = new List<string>();
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
             if (!r.rootBone || (r.rootBone.name != "FrameA" && r.rootBone.name != "FrameB") || !r.rootBone.IsChildOf(rig)) continue;
             r.updateWhenOffscreen = true;
             r.localBounds = PortalBuilder.Bounds();
-            fixedCount++;
+            bodies.Add(AnimationUtility.CalculateTransformPath(r.transform, avatar.transform));
         }
-        Debug.Log($"[Portal] bounds set on {fixedCount} portal renderers");
+        try { PortalSize.ScaleCut(avatar.GetComponent<VRCAvatarDescriptor>(), bodies); }
+        catch (Exception e) { PortalLog.Failed("avatar scale", e); return false; }
+        Debug.Log($"[Portal] bounds and avatar scale set on {bodies.Count} portal renderers");
         // last Echo Portals step: VRChat's hard caps, counted after the bone trim (every exit / clone adds a body copy)
         int cons = avatar.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length;
         int contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;

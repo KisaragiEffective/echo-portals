@@ -1,4 +1,5 @@
-// Echo Portals - ring cut for lilToon.
+// Echo Portals - ring cut for lilToon. Cut v7.
+// VRCFury reuses its SPS copy of this shader while the file length stays the same: change the length with every cut change.
 Shader "*LIL_SHADER_NAME*Cutout" {
     Properties {
         lilProperties "Default"

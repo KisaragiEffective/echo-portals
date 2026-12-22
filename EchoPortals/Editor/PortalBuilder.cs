@@ -10,8 +10,8 @@ using VRC.SDK3.Dynamics.Constraint.Components;
 
 // Portal rig. Whatever part of the wearer passes portal A's plane is cut away and shown on a live copy
 // at portal B. The cut runs in LOCAL space, which follows a skinned renderer's root bone:
-// each body's root bone is a frame D metres behind its portal, so one material set serves the wearer and the copy and
-// ordinary renderers (root bone near the hips) never reach the cut plane at local z = D.
+// each body's root bone is a frame D local units behind its portal, so one material set serves the wearer and the copy and
+// ordinary renderers (root bone near the hips) never reach the cut plane at D times the avatar scale in metres.
 public static class PortalBuilder
 {
     public const float D = 5f;
@@ -197,6 +197,10 @@ public static class PortalBuilder
                 $"Shaders on this avatar's meshes: {string.Join(", ", shaders)}\n" + report.ToString().Trim());
         }
 
+        var rigid = RigidParts(root).Select(r => AnimationUtility.CalculateTransformPath(r.transform, root.transform) + (ActiveUnder(r.transform, root.transform) && r.enabled ? "" : " (off)")).ToList();
+        if (rigid.Count > 0) report.AppendLine($"WARNING {rigid.Count} rigid part(s) don't go through the portal: they stay whole on you and the copy doesn't have them, because they are plain Mesh Renderers and Echo cuts skinned meshes only: " +
+            string.Join(", ", rigid.Take(8)) + (rigid.Count > 8 ? $" (+{rigid.Count - 8} more)" : ""));
+
         // rig
         var rig = Child(root.transform, RigName);
         var portalA = Portal(rig, "PortalA", rightHand);
@@ -306,6 +310,17 @@ public static class PortalBuilder
         root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => s.sharedMesh && !EditorOnly(s.transform));
     // ... minus SPS toys, which stay normal skins on the wearer
     internal static IEnumerable<SkinnedMeshRenderer> BodySkins(GameObject root) => CandidateSkins(root).Where(s => !IsSpsPlug(s.transform, root.transform));
+
+    // Rigid parts (a plain Mesh Renderer on a bone: glasses, horns, a back plate, a rifle scope): the portal cut needs a skinned
+    // mesh, so they stay whole on you and the copy doesn't have them. Only parts with a Poiyomi or lilToon material are
+    // named (not particle quads, screens and the like), and not SPS toys.
+    internal static List<MeshRenderer> RigidParts(GameObject root)
+    {
+        var rig = root.transform.Find(RigName);
+        return root.GetComponentsInChildren<MeshRenderer>(true).Where(r => !(rig && r.transform.IsChildOf(rig)) && !EditorOnly(r.transform)
+            && r.GetComponent<MeshFilter>() is MeshFilter f && f && f.sharedMesh && !IsSpsPlug(r.transform, root.transform)
+            && r.sharedMaterials.Any(m => PortalShaders.Named(m) != null)).ToList();
+    }
 
     static bool IsSpsPlug(Transform t, Transform root)
     {

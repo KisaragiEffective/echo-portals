@@ -132,6 +132,8 @@ public static class PortalCheck
             .Select(s => s.name).ToList();
         sb.AppendLine(outside.Count == 0 ? "OK: no supported Poiyomi or lilToon skin outside the portal set can be shown"
                                          : $"NOT PORTAL BODIES but can be shown ({outside.Count}, never cut or copied): {string.Join(", ", outside)}");
+        var rigid = PortalBuilder.RigidParts(avatar).Where(r => CanShow(r.transform) && (r.enabled || toggled.Contains(AnimationUtility.CalculateTransformPath(r.transform, root)))).Select(r => AnimationUtility.CalculateTransformPath(r.transform, root)).ToList();
+        if (rigid.Count > 0) sb.AppendLine($"RIGID PARTS that can be shown ({rigid.Count}, plain Mesh Renderers: whole on you, missing on the copy): {string.Join(", ", rigid)}");
         // portal bodies another tool took off Echo's frame (PortalRootBones): the install made them, the build lost them
         var orphans = PortalRootBones.OrphanCopies(avatar);
         if (orphans.Count > 0) sb.AppendLine($"WARNING LOST PORTAL BODIES ({orphans.Count}): their copy exists, but the mesh isn't on Echo's frame, so it's never cut: {string.Join("; ", orphans)}. Remove Echo Portals from the avatar and install it again.");

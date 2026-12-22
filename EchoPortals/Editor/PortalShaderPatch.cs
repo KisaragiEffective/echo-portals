@@ -18,35 +18,38 @@ public static class PortalShaderPatch
     // Size slider: the baked radius is multiplied by lerp(PortalSize.Min, PortalSize.Max, _PortalRingSize); the property is
     // added to the patched shader (default 0 = smallest; the menu slider's default puts it at 1x)
     public const string SizeProp = "_PortalRingSize";
+    // A skinned mesh's object space follows the frame's position and rotation, but its units stay world metres.
+    public const string ScaleProp = "_PortalScale";
     // full portaling: 1 = this body is hidden completely (the set cut at the other ring shows instead)
     public const string HideProp = "_PortalHide";
 
     public static bool IsPortalMaterial(Material m) => PortalShaders.Cut(m) != null;
 
 
-    // ---- v6: Echo's own cut, independent of Poiyomi's Dissolve ----
+    // ---- v7: Echo's own cut, independent of Poiyomi's Dissolve ----
     // Every fragment program of the user's locked shader gets the lilToon cut's properties and clip function, and the
     // fragment entry discards cut pixels first: Base, Add, Outline and ShadowCaster alike (an early discard also stops a
     // cut part from glowing under pixel lights or leaving a dithered ghost). i.localPos is the mesh's object space, which
     // for a portal body is its frame. The material's own Dissolve, render mode and queue are left as the user set them.
-    const int CutVersion = 6;
+    const int CutVersion = 7;
     public const string CopyProp = "_PortalCopy";
-    public const string CutMarker = "// EchoPortals cut v6";
+    public const string CutMarker = "// EchoPortals cut v7";
     const float EdgeWidth = 0.024f;   // the edge glow fades over 2.4 cm from the plane, whatever the ring size
     static string G(float v) => v.ToString("0.0#####", CultureInfo.InvariantCulture);
 
     // EchoPortalClip, generated from Echo's constants. The same text as Shaders/lilToon/lilCustomShaderInsert.lilblock
-    // lines 10-23 (ClipParity checks it), so the two shader families cut alike and share the clip, mirror and menu code.
+    // lines 10-24 (ClipParity checks it), so the two shader families cut alike and share the clip, mirror and menu code.
     public static string[] ClipFunction() => new[]
     {
         "    float EchoPortalClip(float3 p)",
         "    {",
-        $"        float radius = {G(PortalBuilder.RingRadius)} * lerp({G(PortalSize.Min)}, {G(PortalSize.Max)}, {SizeProp});",
+        $"        float radius = {G(PortalBuilder.RingRadius)} * lerp({G(PortalSize.Min)}, {G(PortalSize.Max)}, {SizeProp}) * {ScaleProp};",
         "        bool insideDisc = dot(p.xy, p.xy) <= radius * radius;",
         "        // Echo turns the exit skeleton through 180 degrees about Y.",
         "        // Undo that flip for the half-space test. The disc is unchanged.",
         $"        bool exitSide = {CopyProp} > 0.5;",
-        $"        float depth = exitSide ? {G(PortalBuilder.D)} - p.z : p.z - {G(PortalBuilder.D)};",
+        $"        float plane = {G(PortalBuilder.D)} * {ScaleProp};",
+        "        float depth = exitSide ? plane - p.z : p.z - plane;",
         "        bool through = depth >= 0.0 && insideDisc;",
         $"        if ({HideProp} >= 0.5 || through != exitSide) discard;",
         "",
@@ -55,15 +58,15 @@ public static class PortalShaderPatch
         "    }",
     };
 
-    // lilblock: the text of lilCustomShaderInsert.lilblock. True if its lines 10-23 equal ClipFunction().
+    // lilblock: the text of lilCustomShaderInsert.lilblock. True if its lines 10-24 equal ClipFunction().
     public static bool ClipParity(string lilblock, out string detail)
     {
         var lines = lilblock.Replace("\r\n", "\n").Split('\n');
         var mine = ClipFunction();
-        if (lines.Length < 23) { detail = $"lilblock has {lines.Length} lines"; return false; }
+        if (lines.Length < 9 + mine.Length) { detail = $"lilblock has {lines.Length} lines"; return false; }
         for (int i = 0; i < mine.Length; i++)
             if (lines[9 + i].TrimEnd() != mine[i].TrimEnd()) { detail = $"line {10 + i}: lilblock '{lines[9 + i].Trim()}' vs Poiyomi '{mine[i].Trim()}'"; return false; }
-        detail = $"lines 10-23 equal ({mine.Length} lines)";
+        detail = $"lines 10-24 equal ({mine.Length} lines)";
         return true;
     }
 
@@ -283,15 +286,23 @@ public static class PortalShaderPatch
                        i2 + "poiFragData.finalColor += " + EdgeGlow + " * (5.0 * echoPortalEdge * echoPortalEdge);\n" +
                        i2 + "#endif\n" + r.Value;
             });
-            var head = ind + $"float {SizeProp}; float {HideProp}; float {CopyProp}; {CutMarker}\n" +
+            var head = ind + $"float {SizeProp}; float {ScaleProp}; float {HideProp}; float {CopyProp}; {CutMarker}\n" +
                        string.Join("\n", ClipFunction().Select(l => l.Length == 0 ? "" : ind + l)) + "\n";
             return mm.Value.Substring(0, mm.Value.IndexOf('\n') + 1) + head + body + mm.Value.Substring(mm.Groups[3].Index - mm.Index + mm.Groups[3].Length);
         });
-        if (n == 0) throw new Exception("Echo Portals doesn't recognise this Poiyomi version: no fragment program found");
+        if (n == 0)
+        {
+            // enough to tell a custom shader, a leftover include and a damaged lock apart from the message alone
+            string List(string rx) => string.Join(", ", Regex.Matches(src, rx).Cast<Match>().Select(x => x.Groups[1].Value.Trim()).Distinct().Take(5).DefaultIfEmpty("none"));
+            throw new Exception($"Echo Portals can't add its portal cut to this shader: no fragment program named 'frag' found ({src.Length} characters, " +
+                $"{Regex.Matches(src, @"(?m)^[ \t]*(?:CG|HLSL)PROGRAM\b").Count} programs, fragment: {List(@"#[ \t]*pragma[ \t]+(?:fragment|surface)[ \t]+(\w+)")}, " +
+                $"includes with pragmas: {List(@"#[ \t]*include_with_pragmas([^\r\n]*)")})");
+        }
         if (glows == 0) Debug.LogWarning("[Portal] no final colour line found for the portal edge glow (the cut still works)");
         int props = 0;
         outText = PropertiesRx.Replace(outText, mm => props++ == 0 ? mm.Value.TrimEnd('\r') +
             "\n\t\t[HideInInspector] " + SizeProp + " (\"Echo Portals ring size\", Float) = 0" +
+            "\n\t\t[HideInInspector] " + ScaleProp + " (\"Echo Portals avatar scale\", Float) = 1" +
             "\n\t\t[HideInInspector] " + HideProp + " (\"Echo Portals hide\", Float) = 0" +
             "\n\t\t[HideInInspector] " + CopyProp + " (\"Echo Portals exit side\", Float) = 0" : mm.Value);
         if (props == 0) throw new Exception("Echo Portals: no Properties block found");
@@ -314,7 +325,11 @@ public static class PortalShaderPatch
     public static Shader PatchedShader(Material m, bool rest)
     {
         var shader = m.shader;
-        if (shader.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal)) return shader;
+        if (shader.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal))
+        {
+            if (m.HasProperty(ScaleProp)) return shader;
+            throw new Exception($"'{m.name}' uses an old build shader. Use the original portal material instead of the cached build copy.");
+        }
         if (!shader.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal))
             throw new Exception($"material '{m.name}' isn't locked (Thry lock runs before this step on upload)");
         var srcPath = AssetDatabase.GetAssetPath(shader);
@@ -346,7 +361,9 @@ public static class PortalShaderPatch
         var memoKey = $"{rest}|{Hash(src)}";
         if (!patchMemo.TryGetValue(memoKey, out var made))
         {
-            var t = PatchSource(src, rest, out int n, out bool r);
+            string t; int n; bool r;
+            try { t = PatchSource(src, rest, out n, out r); }
+            catch (Exception e) { throw new Exception($"{e.Message}. Material '{m.name}', shader <{shader.name}>. Try another Poiyomi shader type on that material (for example Poiyomi Toon) and report this.", e); }
             patchMemo[memoKey] = made = (t, n, r, Hash($"{CutVersion}|{t}"));
         }
         var (text, sites, key) = (made.text, made.sites, made.key);
@@ -395,15 +412,18 @@ public static class PortalShaderPatch
     }
 
     // build copy of a portal material on the patched shader, saved as an asset (the upload drops non-asset materials)
-    static readonly Dictionary<Material, Material> buildCopies = new Dictionary<Material, Material>();
-    static Material BuildCopy(Material m)
+    // Two generated materials with equal values can still need different files (e.g. the rest-pose variant).
+    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();
+    internal static void BeginBuild() => pathOwner.Clear();
+    internal static string MaterialPath(Material m, string suffix)
     {
-        var backend = PortalShaders.Cut(m);
-        if (backend == null) return m;
-        if (buildCopies.TryGetValue(m, out var c) && c) return c;
-        c = backend.PatchAtBuild(m);
-        if (!c) return m;
-        return buildCopies[m] = c;
+        PortalPaths.Ensure(PortalPaths.BuildCache);
+        var name = string.Concat(m.name.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
+        var stem = $"{PortalPaths.BuildCache}/{name} {PortalBuildClips.Key(m)}{suffix}";
+        var path = stem + ".mat";
+        for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != m; n++) path = $"{stem} {n}.mat";
+        pathOwner[path] = m;
+        return path;
     }
 
     // swap every portal material on the avatar (renderers + material-swap animations) for its patched build copy
@@ -422,7 +442,22 @@ public static class PortalShaderPatch
     public static string Apply(GameObject avatar)
     {
         AssertClipParity();
-        buildCopies.Clear();
+        var scale = PortalSize.RootScale(avatar.transform, warn: true);
+        // Two avatars in play mode can share a source material but have different resting scales.
+        var suffix = scale == 1f ? "" : " x" + scale.ToString("R", CultureInfo.InvariantCulture);
+        var buildCopies = new Dictionary<Material, Material>();
+        Material BuildCopy(Material m)
+        {
+            var backend = PortalShaders.Cut(m);
+            if (backend == null) return m;
+            if (buildCopies.TryGetValue(m, out var c)) return c;
+            c = backend.PatchAtBuild(m, MaterialPath(m, suffix));
+            if (!c.HasProperty(ScaleProp))
+                throw new Exception($"'{m.name}' uses an outdated portal cut. Reimport Echo Portals' shaders and build again.");
+            c.SetFloat(ScaleProp, scale);
+            EditorUtility.SetDirty(c);
+            return buildCopies[m] = c;
+        }
         int slots = 0, keys = 0;
         foreach (var r in avatar.GetComponentsInChildren<Renderer>(true))
         {
@@ -437,7 +472,6 @@ public static class PortalShaderPatch
             var root = avatar.transform;
             var bodies = new HashSet<string>();
             var rig = root.Find(PortalBuilder.RigName);
-            bool hasLilToon = false;
             foreach (var s in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
             {
                 if (!s.rootBone || (s.rootBone.name != "FrameA" && s.rootBone.name != "FrameB")) continue;
@@ -451,7 +485,6 @@ public static class PortalShaderPatch
                 {
                     var m = mats[i];
                     if (!PortalShaders.LilToon.Recognizes(m) || !inRig) continue;
-                    hasLilToon = true;
                     if (PortalShaders.Cut(m) == null)
                         throw new Exception($"uncut lilToon material '{m.name}' on {path}, slot {i}, resting: " +
                             (PortalSwapBuild.Why(m) ?? "the portal cut is missing after material conversion. Check the build steps and reimport Echo Portals' Shaders/lilToon folder (in Assets/EchoPortals or Packages/com.nexrush.echo-portals)."));
@@ -468,7 +501,6 @@ public static class PortalShaderPatch
                         foreach (var k in frames)
                         {
                             if (!(k.value is Material um)) continue;
-                            if (PortalShaders.LilToon.Recognizes(um)) hasLilToon = true;
                             if (PortalShaders.NeedsCut(um))
                                 uncut.Add($"'{um.name}' on {b.path}, {b.propertyName.Replace("m_Materials.Array.data", "slot ")}, clip '{clip.name}'" +
                                           (PortalSwapBuild.Why(um) is string w ? $": {w}" : ": not converted (did the material swap step run?)"));
@@ -486,9 +518,6 @@ public static class PortalShaderPatch
             // ring size: with the Size slider the animator drives the property from 0 (smallest); an install from before the
             // slider has no curve for it, so its patched materials must sit at the 1x value or the cut would be half the ring
             bool sized = PortalBuildClips.Clips(d).Any(c => AnimationUtility.GetCurveBindings(c).Any(b => b.propertyName == "material." + SizeProp));
-            // lilToon skips patching, so these can be shared authoring materials. Never resize them in place.
-            if (!sized && hasLilToon)
-                throw new Exception("this Echo Portals install has no Size slider. For lilToon portal parts, remove and install again so the cut matches the ring.");
             foreach (var c in buildCopies.Values.Where(c => c && c.HasProperty(SizeProp)).Distinct())
             { c.SetFloat(SizeProp, sized ? 0f : PortalSize.DefaultSlider); EditorUtility.SetDirty(c); }
         }
@@ -515,12 +544,12 @@ public static class PortalCutGuard
             if (AcceptedExtra(m)) return null;
             if (PortalPoiyomi.CantLock(m) is string cant) return cant;
             var sh = m.shader;
-            if (sh && sh.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal) && m.HasProperty(PortalShaderPatch.CopyProp)) return null;
+            if (sh && sh.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal) && m.HasProperty(PortalShaderPatch.CopyProp) && m.HasProperty(PortalShaderPatch.ScaleProp)) return null;
             return $"'{m.name}' <{(sh ? sh.name : "no shader")}> isn't on Echo's patched Poiyomi shader" +
                    (sh && sh.name.Contains("SPSPatched/") && !sh.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)
                        ? " (an SPS patch on an unlocked shader, e.g. by an optimizer's lockdown: Echo can only cut Thry-locked Poiyomi)" : "");
         }
-        if (PortalShaders.LilToon.Recognizes(m) && PortalShaders.Cut(m) == null) return $"'{m.name}' <{m.shader.name}> has no lilToon portal cut";
+        if (PortalShaders.LilToon.Recognizes(m) && (PortalShaders.Cut(m) == null || !m.HasProperty(PortalShaderPatch.ScaleProp))) return $"'{m.name}' <{m.shader.name}> has no lilToon portal cut";
         return null;
     }
 
@@ -781,6 +810,7 @@ public sealed class PortalRestPoseBuild : IVRCSDKPreprocessAvatarCallback
     {
         if (!avatar.transform.Find(PortalBuilder.RigName)) return true;
         PortalPoiyomi.BeginBuild();
+        PortalShaderPatch.BeginBuild();
         try
         {
             var line = PortalRestPose.Apply(avatar);

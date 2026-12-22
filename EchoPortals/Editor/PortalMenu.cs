@@ -52,11 +52,8 @@ public static class PortalMenu
     // face directions into that space), so the bodies' bounds hold you. Portal on switches the constraint off and puts the
     // frame back at its portal (clip curves added at build, PortalBuildBounds.Follow; IsActive alone would leave the head's
     // pose on the frame). Rest values = the on pose.
-    // The cut is a cylinder along the frame's z (radius up to the Size slider's 1.2 m, from D - 1 out), and a skinned mesh's
-    // space ignores scale, so it doesn't grow with a scaled avatar. The frame therefore sits Lift above the head (turning
-    // with the head; at build it follows a point under the head, PortalBuildBounds.Follow, so the lift also grows with an
-    // avatar scaled up in game): every point of the body is closer to the head than its reach, so it stays at least
-    // Lift - reach (>= 1.5 m, more on a scaled-up avatar) from the cylinder's axis, whichever way the head turns. keepTurn: an existing follow on the head keeps the turn it got at install (its SDF faces were turned to it).
+    // Keep the cylinder above the body's reach whichever way the head turns. PortalBuildBounds.Follow puts the lift
+    // on a point under the head so it scales in game along with the cut. keepTurn preserves the install's SDF turn.
     public static VRCParentConstraint Follow(Transform root, Transform frame, bool keepTurn = false)
     {
         var anim = root.GetComponent<Animator>();
@@ -75,13 +72,13 @@ public static class PortalMenu
     }
 
     // how far above the head the portal-off frame sits (world units at install): the body's reach from the head (farthest
-    // humanoid bone, +10% for mesh past the bones) plus the widest cut (1.2 m) and a margin
+    // humanoid bone, +10% for mesh past the bones) plus the widest cut and a margin, both at the avatar's scale
     public static float Lift(Animator anim, Transform head)
     {
         float reach = 0;
         foreach (HumanBodyBones b in Enum.GetValues(typeof(HumanBodyBones)))
             if (b != HumanBodyBones.LastBone && anim.GetBoneTransform(b) is Transform t) reach = Mathf.Max(reach, Vector3.Distance(t.position, head.position));
-        return reach * 1.1f + PortalBuilder.RingRadius * PortalSize.Max + 0.3f;
+        return reach * 1.1f + (PortalBuilder.RingRadius * PortalSize.Max + 0.3f) * PortalSize.RootScale(anim.transform);
     }
 
     // test hook: true = ignore toggles on the avatar and always use VRCFury's public API
