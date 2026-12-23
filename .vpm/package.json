@@ -1,7 +1,7 @@
 {
   "name": "com.nexrush.echo-portals",
   "displayName": "Echo Portals",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "unity": "2022.3",
   "description": "Two portals for your VRChat avatar that you place with your own hands.",
   "author": {

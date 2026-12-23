@@ -11,7 +11,20 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     public string Name => "Poiyomi";
 
     // by shader name: Thry-locked shaders drop the properties of features that are off (an uncut locked material has no _EnableDissolve)
-    public bool Recognizes(Material m) => m && m.shader && m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
+    public bool Recognizes(Material m) => m && m.shader && (m.shader.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0 || BinarySps(m));
+
+    // A toggle's swap needn't carry Echo's tag yet. Thry's tags identify the family, not the lock.
+    internal static bool BinarySps(Material m)
+    {
+        if (!m || !BinarySpsShader(m.shader)) return false;
+        if (Tagged(m)) return true;
+        var original = m.GetTag("OriginalShader", false, "");
+        if (original.Length == 0) original = AssetDatabase.GUIDToAssetPath(m.GetTag("OriginalShaderGUID", false, ""));
+        return !string.IsNullOrEmpty(original) && original.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    internal static bool BinarySpsShader(Shader s) => s && s.name.StartsWith("Hidden/Locked/SPSPatched/", StringComparison.Ordinal)
+        && AssetDatabase.GetAssetPath(s).EndsWith(".asset", StringComparison.OrdinalIgnoreCase);
 
     // A cut material carries the override tag EchoPortalsCut = wearer | copy. Tags survive Instantiate, CopySerialized, Thry
     // lock / unlock and VRCFury's material clones, and they are part of a build copy's key (PortalBuildClips.MaterialId).
@@ -159,6 +172,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     internal static void BeginBuild() => lockedCopies.Clear();
     internal static Material LockedSource(Material m)
     {
+        m = PortalSwapBuild.SpsSource(m);
         if (Locked(m)) return m;
         if (lockedCopies.TryGetValue(m, out var done) && done && Locked(done)) return done;
         var sh = m.shader ? m.shader.name : "";
@@ -178,6 +192,7 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
     {
         var src = LockedSource(m);
         var shader = PortalShaderPatch.PatchedShader(src, PortalRestPose.Wants(m));
+        if (BinarySps(src)) return SpsBuildCopy(src, shader, Side(m) == CopySide, path);
         var c = PortalBuildClips.Reuse(src, path);
         if (shader == src.shader) return c;
         c.shader = shader;
@@ -192,6 +207,40 @@ internal sealed class PortalPoiyomi : IPortalShaderBackend
         KeepRenameSuffix(src, c);
         EditorUtility.SetDirty(c);
         return c;
+    }
+
+    // Only the finished build material goes into Echo's build cache. Never import a detached Thry lock.
+    static Material SpsBuildCopy(Material src, Shader shader, bool copy, string path)
+    {
+        var tmp = UnityEngine.Object.Instantiate(src);
+        try
+        {
+            if (tmp.parent) tmp.parent = null;
+            tmp.shader = shader;
+            tmp.shaderKeywords = src.shaderKeywords;
+            tmp.renderQueue = src.renderQueue;
+            KeepRenameSuffix(src, tmp);
+            SetSide(tmp, copy);
+            if (copy) tmp.SetOverrideTag("VRCFallback", "Hidden");
+            var saved = PortalBuildClips.Reuse(tmp, path);
+            // On the asset, like PatchAtBuild. No CopyPropertiesFromMaterial above: after it Unity never stores these two.
+            saved.SetFloat(PortalShaderPatch.CopyProp, copy ? 1 : 0);
+            saved.SetFloat(PortalShaderPatch.HideProp, 0);
+            EditorUtility.SetDirty(saved);
+            if (!PortalShaderPatch.CombinedSps(saved) || saved.GetTexture("_SPS_Bake") != src.GetTexture("_SPS_Bake")
+                || SavedFloat(saved, PortalShaderPatch.CopyProp) != (copy ? 1 : 0) || saved.renderQueue != src.renderQueue
+                || !new HashSet<string>(saved.shaderKeywords).SetEquals(src.shaderKeywords))
+                throw new Exception($"'{src.name}': the SPS 3 bake, portal side, queue or keywords didn't survive the shader change ({path})");
+            for (int i = 0; i < src.shader.GetPropertyCount(); i++)
+            {
+                var n = src.shader.GetPropertyName(i);
+                if (n.StartsWith("_SPS_", StringComparison.Ordinal) && src.shader.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Float
+                    && !saved.GetFloat(n).Equals(src.GetFloat(n)))
+                    throw new Exception($"'{src.name}': SPS 3 value {n} changed while saving the build material ({path})");
+            }
+            return saved;
+        }
+        finally { UnityEngine.Object.DestroyImmediate(tmp); }
     }
 
     // the cut's own properties only (as lilToon): the material's Dissolve is the user's again, so its curves reach the copies

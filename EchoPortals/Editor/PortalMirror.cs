@@ -59,6 +59,7 @@ public static partial class PortalMirror
             {
                 if (byPath.TryGetValue(b.path, out var s))
                 {
+                    if (PortalSps.BendGate(clip, b)) continue;
                     bool mat = b.propertyName.StartsWith("material.", StringComparison.Ordinal) && !privateCurve(s, b);
                     bool onOff = b.propertyName == "m_IsActive" || b.propertyName == "m_Enabled" && (!PortalRigid.Wearer(s) || b.type == typeof(SkinnedMeshRenderer));
                     if (!mat && !onOff) { blendCurves += Blend(clip, b, s, unlinked, copiesOf, root, blends); continue; }
@@ -436,12 +437,21 @@ public static partial class PortalMirror
     static string SpsBodies(List<SkinnedMeshRenderer> wearer, Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform exit1,
         Transform root, Transform rig, AnimationClip[] clips, Dictionary<AnimationClip, AnimationClip> map)
     {
-        // Poiyomi: the copy keeps an unpatched copy of the material (a locked SPS material is unlocked back to stock for it)
+        // SPS 2 unlocks the Poiyomi copy back to stock. SPS 3 keeps the patch on both shader families.
         var poi = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.For(m) == PortalShaders.Poiyomi)).ToList();
-        if (poi.Count > 0)
+        bool sps3 = PortalSps.IsSps3(root.gameObject) || poi.Any(s => s.sharedMaterials.Any(PortalPoiyomi.BinarySps));
+        if (poi.Count > 0 && !sps3)
             Debug.LogWarning($"[Portal] SPS plug on a Poiyomi portal body ({string.Join(", ", Paths(poi, root))}): it goes through the portal cut like the " +
                              "rest of you, but the copy's plug stays straight (it doesn't bend toward sockets). lilToon plug meshes bend on the copy too.");
         var plugs = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.LilToon.Recognizes(m))).ToList();
+        if (sps3)
+        {
+            var targets = PortalSps.SpsTargets(new[] { root });   // includes bodies that get the plug material in a swap
+            var straight = wearer.Where(s => targets.Contains(s) || plugs.Contains(s) || poi.Contains(s))
+                .SelectMany(s => copiesOf[s]).Where(c => !targets.Contains(c)).ToList();
+            if (straight.Count > 0)
+                Debug.LogWarning($"[Portal] These SPS 3 plug copies stay straight because they have no receivers: {string.Join(", ", Paths(straight, root))}.");
+        }
         if (plugs.Count == 0) return "";
         var plugPaths = new HashSet<string>(Paths(plugs, root));
         string rigPath = AnimationUtility.CalculateTransformPath(rig, root) + "/";
@@ -453,6 +463,7 @@ public static partial class PortalMirror
         bool resolverCopied = idClips.Length == 1 && AnimationUtility.GetCurveBindings(idClips[0]).Any(b => b.propertyName == SpsPlayerHigh
             && b.path.StartsWith(rigPath, StringComparison.Ordinal) && AnimationUtility.GetEditorCurve(idClips[0], b).Evaluate(0) == SpsPlayerOffset);
         string what = $"; SPS plug on {plugs.Count} portal bodies: ";
+        if (sps3 && (!hasPlayer || !resolverCopied)) return what + "SPS 3 material contacts";
         if (!hasPlayer) return what + "no SPS player curves (older VRCFury), the copy bends like you";
         if (!resolverCopied) return what + $"WARNING the plug's resolver wasn't copied to the exit ({idClips.Length} clips set SPS ids), the copy bends like you";
         var target = PortalBuildClips.Writable(idClips[0], map);

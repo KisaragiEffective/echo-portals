@@ -4,7 +4,7 @@
 
 **Two portals for your VRChat avatar that you place with your own hands. Reach into the blue one and you come out of the orange one.** Free and open source (MIT).
 
-**This is v0.2.8.** New: helmets, weapons and other parts outside your avatar's main skeleton follow on the portal copy, you can send rigid parts such as glasses, horns or a rifle magazine through the portal, and skinned parts without bones no longer disappear from you (with rare exceptions that the build log names). All of this was tested in Unity, not in VRChat yet. **New in v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
+**New in v0.2.9**: with SPS 3 (VRCFury 1.1543 and newer) avatars build again when the plug is part of a Poiyomi body, and the plug bends at the orange exit too. Outfits with both a Modular Avatar Mesh Cutter and a Bone Proxy no longer stretch on the copy. When Echo stops an upload, a window now says why and what to do. Several SPS problems with toys and sockets are fixed ([known limits](#known-limits)), and the portal copy has the right size when your avatar's *Armature* object is scaled. Tested in Unity, not in VRChat yet. **New in v0.2.8**: helmets, weapons and other parts outside your avatar's main skeleton follow on the portal copy, you can send rigid parts such as glasses, horns or a rifle magazine through the portal, and skinned parts without bones no longer disappear from you (with rare exceptions that the build log names). All of this was tested in Unity, not in VRChat yet. **New in v0.2.6**: Poiyomi gets Echo's own portal cut instead of Poiyomi's Dissolve, so your own Dissolve effects keep working and Echo no longer changes your materials' render mode or draw order; the portal copy also follows skeleton changes made by build tools such as Marshmallow PB, and outfits attached by Modular Avatar with renamed, extra or fitted bones. It also fixes the blue portal not cutting your own body and the portal not switching off on some avatars with SPS. Works with Poiyomi and lilToon (with a cyan edge glow on the cut), including avatars that mix both, outfits, hair and ears attached by Modular Avatar, and SPS. See [Which version should I use?](#which-version-should-i-use) and [what has been tested](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md). Coming from v0.2.4 or older? Read [Updating from 0.2.5 or older](#updating-from-025-or-older) first.
 This is still an early prototype. Back up your project before you install.
 
 ![The two rings with their in/out arrows and level gauges](https://raw.githubusercontent.com/NexRushVr/echo-portals/main/docs/rings.png)
@@ -27,9 +27,10 @@ This is still an early prototype. Back up your project before you install.
 - **Setup helpers:** an arrow in each ring shows the way in and the way out, and a level gauge on each ring turns green
   when it's straight.
 - **Size** sets the ring radius from 15 cm to 1.2 m at scale 1 (default 30 cm). The rings and cut scale with your avatar.
-- **SPS through the portal** (if your avatar has VRCFury SPS sockets or plugs): a socket or plug whose tip goes into the
-  blue ring moves over to the copy as a whole, so other people's toys (and your own, through the portal) work with
-  it there. The copy counts as a separate SPS player, like a second avatar.
+- **SPS through the portal** (if your avatar has VRCFury SPS sockets or plugs): once a socket, or the base of a plug, goes into the
+  blue ring, it moves over to the copy as a whole, so other people's toys (and your own, through the portal) work with
+  it there. With SPS 2 (VRCFury before 1.1543) the copy counts as a separate SPS player, like a second avatar.
+  A plug that is part of your body mesh is cut at the ring instead, like the rest of you.
 - **More orange exits** (*Tools > Echo Portals > Add another orange exit*, up to 4): whatever goes into blue comes out
   of every orange ring. Each extra exit has its own *Exit* toggle (off by default) and *Place* toggle.
 - **A clone with its own portals** (*Tools > Echo Portals > Add a clone with its own portals*): a copy of you that
@@ -63,6 +64,9 @@ so far.
 | Avatar scaled in Unity (height changes in VRChat are probably affected too, not confirmed) | the cut can miss the ring | v0.2.6: the cut can miss the ring. **v0.2.7 and newer: works in our Unity tests** |
 | Helmets, weapons and other parts outside the avatar's main skeleton | can show up at the ring instead of on the copy | v0.2.6 and v0.2.7: same problem. **v0.2.8: works in our Unity tests** |
 | Skinned parts without bones (rare) | disappear from you | v0.2.6 and v0.2.7: same problem. **v0.2.8: they stay on you** (rare exceptions are named in the build log) |
+| Outfit with both a Modular Avatar Mesh Cutter and a Bone Proxy | can stretch from the ring to the copy | v0.2.6 to v0.2.8: same problem. **v0.2.9: works in our Unity tests** |
+| Modular Avatar Scale Adjuster | the copy can be a few cm off there | v0.2.6 to v0.2.8: same problem. **v0.2.9: works in our Unity tests** |
+| Avatar whose *Armature* object has a scale other than 1 (fixed, the same on all axes) | the copy comes out in the wrong size | v0.2.6 to v0.2.8: same problem. **v0.2.9: works in our Unity tests** |
 
 We repeated some of these tests on v0.2.7 and v0.2.8;
 [STATUS.md](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md) has the details.
@@ -81,7 +85,7 @@ On fitted outfits this can add many constraints: one shirt in our test added abo
 extra exits or the clone could go over VRChat's limit of 2,000. The build then stops and says so; remove an extra exit
 or the clone.
 
-The Modular Avatar rows were tested with Modular Avatar 1.18.7 on Poiyomi and lilToon avatars, with and without
+The Modular Avatar rows were tested with Modular Avatar 1.18.7 (Mesh Cutter and Scale Adjuster with 1.20.1) on Poiyomi and lilToon avatars, with and without
 Marshmallow PB (simulated on lilToon). Outfit still stretched after a new build? Do Remove + Install.
 See [STATUS.md](https://github.com/NexRushVr/echo-portals/blob/main/STATUS.md) for what was tested where.
 
@@ -91,7 +95,7 @@ Console lines that start with `[Portal]` or `[Echo Portals]`, with private names
 ## Requirements
 
 - A PC avatar in the Unity 2022.3 version VRChat uses, with the **VRChat Avatars SDK** (tested with 3.10.5 and 3.10.6).
-- [VRCFury](https://vrcfury.com) (free, tested with 1.1437.0). The portal menu, toggles and face links are VRCFury
+- [VRCFury](https://vrcfury.com) (free, tested with 1.1437.0; SPS also with 1.1563.0). The portal menu, toggles and face links are VRCFury
   components. Much newer VRCFury versions may need an Echo Portals update.
 - Use [Poiyomi](https://www.poiyomi.com) or [lilToon](https://lilxyzw.github.io/lilToon/) on the parts that
   should go through the portal. You can mix them, even on the same mesh. Tested with free Poiyomi Toon 10.0.29,
@@ -105,7 +109,9 @@ Console lines that start with `[Portal]` or `[Echo Portals]`, with private names
 - **d4rk Avatar Optimizer isn't supported yet.** It runs before Echo Portals at upload, merges meshes the portal has
   to keep apart and rebuilds the animator. If it's set to optimize the avatar, the build stops and says so: untick
   *Apply on Upload* on its component for that avatar (with no component, turn off d4rk's *Always Optimize on Upload*
-  setting). Other avatar optimizers haven't been tested.
+  setting).
+- **Avatar Optimizer (AAO):** if its *Trace and Optimize* removes unused objects, it can remove a part Echo needs, and the build stops.
+  Untick *Remove unused Objects Automatically* there. Tested that way with 1.9; other avatar optimizers haven't been tested.
 - **PC only.** VRChat doesn't allow these avatar shaders or avatar cameras on Android / Quest.
 
 ## Install with ALCOM / VCC
@@ -164,7 +170,7 @@ it saves `install-record.json` there, so it can be removed again.
    - your own Poiyomi Dissolve animations on portal parts (an INFO line: they play on the copy too);
    - install files from 0.2.5 or older that still need the upgrade (a LEGACY line, see [Updating](#updating-from-025-or-older));
    - clothing a menu can show that isn't set up for the portal;
-   - which rigid parts and parts without bones go through or stay whole (a RIGID PARTS line, see [Rigid parts](#rigid-parts));
+   - which rigid parts and parts without bones go through or stay whole (see [Rigid parts](#rigid-parts));
    - toggles that would fight over the copy.
 
 ## Upload
@@ -315,7 +321,7 @@ that can move (about 330 on the test avatar). VRChat allows 2,000 constraints pe
 for example 3 orange rings and the clone: 1,821 on the test avatar. The Planner shows these numbers for your own
 avatar before you add anything. A Modular Avatar outfit whose bones were moved or scaled to fit needs one more
 constraint for each of those bones, per copy. If a build would still go over VRChat's constraint or contact limit, it stops with
-a `[Portal]` error. Extra exits, the clone and full portaling cost little at runtime while they're switched off,
+an error that says why. Extra exits, the clone and full portaling cost little at runtime while they're switched off,
 but they still count toward the performance rank.
 
 ## Rigid parts
@@ -340,14 +346,21 @@ To send parts through:
 
 ## Known limits
 
-- **SPS 3 isn't supported yet.** SPS through the portal was made for SPS 2 and tested with VRCFury 1.1437.0. VRCFury 1.1543 and
-  newer use SPS 3. There, the build can stop when an SPS plug is part of a
-  Poiyomi body mesh, a plug on the portal copy probably won't bend toward sockets, and we haven't tested the rest. We're working
-  on it. Until then, VRCFury 1.1437.0 works: try it in a copy of your project.
-- **Echo Easy on the same avatar:** add the Echo Easy clones first, then install Echo Portals. The other way round, each
-  clone shows a second body while the portal is on. If your avatar also has SPS and a loop clone that can swap places with you,
-  the build usually stops. In that case, remove Echo Portals from the avatar, untick "can swap" for the clones in *Tools > Echo Easy*,
-  press *Update clones*, then install Echo Portals again.
+- **SPS 3 (VRCFury 1.1543 and newer):** once the base of the plug is through, the plug at the first orange exit bends toward sockets there
+  and yours rests. While it's only partly through, the two halves may not line up at the ring. At extra orange exits, on the clone
+  and on the copies full portaling adds for the way back, the plug stays straight. If its extra contacts would take the avatar over VRChat's limit of
+  256, it stays straight at the first exit too, and Echo warns you. Tested in Unity with VRCFury 1.1563.0, not in VRChat yet. If the
+  build stops, VRCFury 1.1437.0 (SPS 2) works: try it in a copy of your project.
+- **Modular Avatar Mesh Cutter and Shape Changer (Delete):** the portal copy can still show parts that are cut away on you. Parts a menu
+  cuts away aren't supported, and Echo warns you about them. To fix a permanent cut: remove Echo Portals, right-click the avatar >
+  *Modular Avatar > Manual Bake Avatar*, then install Echo Portals on the baked copy.
+- **Changed an outfit's Merge Armature settings after installing Echo?** Remove Echo Portals and install it again, or the outfit can
+  sit in the wrong place on the copy. Echo doesn't notice this.
+- **Several SPS plugs on one avatar** go through the portal together, when the first one does.
+- **Echo Easy on the same avatar:** use [Echo Easy 0.2.5](https://github.com/NexRushVr/echo-easy/releases/tag/v0.2.5)
+  or newer; then the order doesn't matter. With older versions, add the clones first and install Echo Portals after them, and with
+  SPS also untick "can swap" for the loop clones in *Tools > Echo Easy* (then *Update clones*), or the build usually stops.
+  Still open: if the clones were there first and you swap with one while a portal is on, the portal copy of that clone stays visible.
 - **Parts outside your avatar's main skeleton** (some helmets and weapons) now follow on the copy without any setting. They
   add constraints. If the avatar would go over VRChat's limit of 2,000, Echo leaves them as before and warns you.
 - **Keep the *Portal* object at scale 1.** Echo builds a scaled one at scale 1 and warns you.
@@ -377,14 +390,14 @@ To send parts through:
 - People who block your shaders see a fallback that can't cut: the copy is hidden for them, and the part of you
   inside the blue ring stays visible.
 - The window is one flat picture per ring (no 3D depth in VR) and can show things that sit just behind the far ring.
-- SPS pieces aren't cut in half at the ring: the whole socket or plug moves over once its tip is through. SPS only
+- SPS pieces aren't cut in half at the ring: the whole piece moves over once the socket, or the base of the plug, is through. SPS only
   goes through the first orange ring (the contact limit doesn't allow more).
 - A plug that is part of a lilToon portal mesh (the plug component points at a body mesh) is cut at the ring like the
-  rest of you. Its copy bends toward sockets once the plug's base is through blue; while it is only partly through, the
+  rest of you. With SPS 2, its copy bends toward sockets once the plug's base is through blue; while it is only partly through, the
   part that comes out of orange stays straight. The mesh must wear Echo's lilToon (EchoPortals/lilToon...): set up the
   plug before installing, or install again after; a material that a VRCFury Toggle swaps onto it must be switched to
   EchoPortals/lilToon by hand. Otherwise the build stops and says so. On a Poiyomi plug mesh like this, the copy's plug
-  stays straight (the build warns).
+  stays straight with SPS 2 (the build warns) and bends with SPS 3.
 - Two meshes with the same name under different parents both go through (for example two hair prefabs that both have
   a mesh named `Back`). The second one's copy gets its parent path added, the parts joined with ` - ` (for example
   `Back (Hair B)`). Two meshes with the same name and the same parent path can't be told apart: the second is left out

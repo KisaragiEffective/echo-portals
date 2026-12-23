@@ -38,7 +38,7 @@ public class PortalPlanner : EditorWindow
         public int bodyCopies;
         public int constraints, contacts, skins, slots, tris;
         public int portalSkins, portalSlots, portalTris, perCopyConstraints;
-        public int optional, skipped;
+        public int optional, skipped, plugReceivers;
         public bool sps;
         public int fullContacts;   // the way back on THIS avatar: the orange sensor + a probe on each probed bone it has
         // the last test or upload build of this avatar (EditorPrefs, written by PortalBuildBounds)
@@ -81,11 +81,12 @@ public class PortalPlanner : EditorWindow
         { n.built = true; n.builtConstraints = bc - bx; n.builtContacts = bk; n.builtCopies = be; int.TryParse(rec[4], out n.builtFullContacts); n.builtFull = n.builtFullContacts > 0; n.builtAt = rec[5]; }
         if (n.built && rec.Length > 6 && int.TryParse(rec[6], out n.optional)) n.builtConstraints -= n.optional;
         if (n.built && rec.Length > 7) int.TryParse(rec[7], out n.skipped);
+        if (n.built && rec.Length > 8) int.TryParse(rec[8], out n.plugReceivers);
         return n;
     }
 
     // ---- what a plan costs -------------------------------------------------------------------------------------------
-    public sealed class Cost { public int copies, constraints, contacts, skins, slots, tris; public bool fromBuild; }
+    public sealed class Cost { public int copies, constraints, contacts, skins, slots, tris; public bool fromBuild, straight; }
 
     public static Cost Plan(Now n, int exits, bool clone, bool full)
     {
@@ -97,16 +98,17 @@ public class PortalPlanner : EditorWindow
         // a build that matches the scene (same body copies) is the real, trimmed count to start from; added copies are
         // counted untrimmed (the build trims ~5-10% of them), so the estimate errs high
         bool fromBuild = n.built && n.builtCopies == n.bodyCopies;
+        // Full portaling can fit by dropping the optional receivers counted in the last build.
+        int contacts = n.built
+            ? n.builtContacts + ((full ? n.fullContacts : 0) - (n.builtFull ? n.builtFullContacts : 0))
+            : n.contacts + (full ? n.fullContacts : 0) - (n.full ? 1 : 0);   // only the sensor exists in the scene
+        bool straight = contacts > ContactCap && contacts - n.plugReceivers <= ContactCap;
         return new Cost
         {
             copies = copies,
             fromBuild = fromBuild,
             constraints = (fromBuild ? n.builtConstraints : n.constraints) + dCopies * n.perCopyConstraints + dExtra,
-            // full portaling = orange sensor + body probes (up to 13, fewer when bones are missing). SPS goes through orange exit 1 only, so extra exits add no contacts;
-            // with a build on record start from its real count (SPS copies are only made at build)
-            contacts = n.built
-                ? n.builtContacts + ((full ? n.fullContacts : 0) - (n.builtFull ? n.builtFullContacts : 0))
-                : n.contacts + (full ? n.fullContacts : 0) - (n.full ? 1 : 0),   // in the scene only the sensor exists; the body probes come at build
+            contacts = straight ? contacts - n.plugReceivers : contacts, straight = straight,
             skins = n.skins + (dCopies + dTwin) * n.portalSkins,
             slots = n.slots + (dCopies + dTwin) * n.portalSlots,
             tris = n.tris + (dCopies + dTwin) * n.portalTris,
@@ -182,6 +184,7 @@ public class PortalPlanner : EditorWindow
             "One ring at a time: while something of yours is in orange, blue doesn't cut you. It works for you, not for the clone (that would be 2 more body copies).", EditorStyles.wordWrappedMiniLabel);
 
         var c = Plan(now, exits, clone, full);
+        EditorGUILayout.LabelField(PortalRigid.Description, EditorStyles.wordWrappedMiniLabel);
         if (rigid != null || PortalRigid.HasSelection(now.rig) || GUILayout.Button("Show rigid parts"))
         {
             if (rigid == null || refreshRigid) rigid = PortalRigid.Preview(now.rig, rigid);
@@ -201,7 +204,8 @@ public class PortalPlanner : EditorWindow
         Rank("Constraints (rank)", c.constraints, PoorConstraints);
         Rank("Contacts (rank)", c.contacts, PoorContacts);
         EditorGUILayout.LabelField("Very Poor still uploads. People who hide Very Poor avatars see your fallback.", EditorStyles.wordWrappedMiniLabel);
-        if (now.sps && !now.built) EditorGUILayout.HelpBox("SPS goes through orange exit 1: the build adds copies of your SPS contacts there, so the contact count here is low until you've built once (entering play mode counts). The build stops with a message if contacts pass 256.", MessageType.Info);
+        if (now.sps && !now.built) EditorGUILayout.HelpBox("The first build counts the SPS contacts added at orange exit 1. If they exceed 256, Echo leaves out the receivers that bend the SPS 3 plug on the copy. The build stops if you're still over 256.", MessageType.Info);
+        if (c.straight) EditorGUILayout.HelpBox($"To fit 256 contacts, the plug at orange exit 1 would stay straight ({now.plugReceivers} receivers left out).", MessageType.Warning);
 
         var errors = new List<string>();
         if (c.copies > PortalExits.MaxCopies) errors.Add($"{c.copies} body copies is more than {PortalExits.MaxCopies}. Use fewer orange exits, or drop the clone or the way back.");

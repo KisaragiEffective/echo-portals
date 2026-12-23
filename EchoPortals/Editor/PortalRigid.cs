@@ -13,7 +13,8 @@ internal sealed class PortalRigid
 {
     const string Settings = "Echo Rigid Parts";
     const string Size = "material." + PortalShaderPatch.SizeProp;
-    internal const string How = "In Tools > Echo Portals > Planner, tick a part under Rigid parts and click Apply.";
+    internal const string Description = "Rigid parts are parts without bones (plain meshes such as a halo, glasses or bangles).";
+    internal const string Help = Description + " To send them through the portal: Tools > Echo Portals > Planner, click Show rigid parts (if shown), tick them and click Apply.";
     readonly Transform root, rig, hips, selectors;
     readonly List<Part> parts = new();
     readonly Dictionary<Material, string> tested = new();
@@ -406,7 +407,7 @@ internal sealed class PortalRigid
         if (parts.Count == 0) { EditorGUILayout.LabelField("No rigid parts found."); return; }
         EditorGUILayout.Space(6);
         EditorGUILayout.LabelField("Rigid parts", EditorStyles.boldLabel);
-        EditorGUILayout.LabelField("Off by default. Apply saves your picks for the next build. Echo checks the final meshes and swaps again then.", EditorStyles.wordWrappedMiniLabel);
+        EditorGUILayout.LabelField("Off by default. Tick the parts to send through the portal, then click Apply. Echo checks the final meshes and swaps again at build time.", EditorStyles.wordWrappedMiniLabel);
         EditorGUILayout.LabelField("Automatic repairs come first. Parts that exceed the constraint limit stay whole.", EditorStyles.wordWrappedMiniLabel);
         int Extra(Transform t) => !exits[0].bones.TryGetValue(t, out var copy) ? 2
             : copy.GetComponent<VRCScaleConstraint>() ? 0
@@ -486,7 +487,7 @@ internal sealed class PortalRigid
         {
             // Decide before changing a renderer or binding. Include SPS and reserve the late FrameA follow.
             if (PortalBoneParents.Apply(avatar) is string note) Debug.Log(note);
-            Debug.Log(PortalSps.Apply(avatar));
+            Debug.Log(PortalSps.Apply(avatar, beforeProbes: true));
             spaces = new PortalBoneParents.Spaces { reserve = PortalBuilder.Frame(rig.Find("PortalA")).GetComponent<VRCParentConstraint>() ? 0 : 1 };
             foreach (var e in exits)
             {
@@ -514,7 +515,7 @@ internal sealed class PortalRigid
             if (p.reason != null)
             {
                 report.Add($"skipped {p.path}: {p.reason}");
-                Debug.LogWarning("[Portal] rigid part " + report.Last() + ". " + How);
+                Debug.LogWarning("[Portal] Part without bones " + report.Last());
                 continue;
             }
             try

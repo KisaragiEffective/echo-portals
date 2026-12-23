@@ -27,6 +27,9 @@ public static class PortalRootBones
         public Bounds bounds;
         public bool offscreen;
         public Mesh mesh; public bool boneless, editorOnly;
+        public Transform[] bones;
+        public Mesh beforeFury;
+        public int slots;
     }
 
     static GameObject owner;
@@ -50,6 +53,11 @@ public static class PortalRootBones
     // wearer and copy had the same mesh before any tool ran (as the installer made them)
     public static bool SameRecordedMesh(Transform root, SkinnedMeshRenderer wearer, SkinnedMeshRenderer copy) =>
         Current(root) && recordedMesh.TryGetValue(wearer, out var a) && recordedMesh.TryGetValue(copy, out var b) && a && a == b;
+    internal static (Mesh mesh, Transform[] bones, Mesh beforeFury, int slots) Original(SkinnedMeshRenderer wearer)
+    {
+        var b = bodies.FirstOrDefault(x => x.r == wearer);
+        return b == null ? default : (b.mesh, b.bones, b.beforeFury, b.slots);
+    }
     static readonly List<string> notes = new List<string>();
 
     // what the last build of this avatar had to put back, or couldn't (for the play-mode check)
@@ -86,6 +94,7 @@ public static class PortalRootBones
         var rig = root.Find(PortalBuilder.RigName);
         recordedWhole.Clear();
         if (!rig) return;
+        if (PortalCheck.AaoWarning(avatar) is string warning) notes.Add(warning);
         bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
@@ -94,10 +103,11 @@ public static class PortalRootBones
                 if (!r.transform.IsChildOf(rig) && PortalBuilder.Whole(r)) recordedWhole.Add(r);
                 continue;
             }
+            var bones = r.bones;
             bodies.Add(new Body
             {
                 r = r, path = P(r.transform, root), frame = r.rootBone, probe = r.probeAnchor, bounds = r.localBounds,
-                offscreen = r.updateWhenOffscreen, mesh = r.sharedMesh, boneless = r.bones.Length == 0,
+                offscreen = r.updateWhenOffscreen, mesh = r.sharedMesh, boneless = bones.Length == 0, bones = bones, slots = r.sharedMaterials.Length,
                 meshSettings = MeshSettingsOn(r.transform, root), editorOnly = EditorOnly(r.transform),
             });
         }
@@ -207,6 +217,7 @@ public static class PortalRootBones
     public static void AfterNdmf(GameObject avatar)
     {
         var (moved, lost) = Enforce(avatar);
+        foreach (var b in bodies) if (b.r) b.beforeFury = b.r.sharedMesh;
         var ma = moved.Where(m => m.b.meshSettings != null).ToList();
         if (ma.Count > 0)
         {

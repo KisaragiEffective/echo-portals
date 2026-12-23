@@ -92,7 +92,12 @@ public static class PortalInstaller
     static void CheckMenu()
     {
         var root = Selected();
-        if (!root || !EditorApplication.isPlaying) { EditorUtility.DisplayDialog("Echo Portals", "Enter play mode (so VRCFury builds the avatar), then select it.", "OK"); return; }
+        if (!root || !EditorApplication.isPlaying)
+        {
+            var warning = root && root.transform.Find(PortalBuilder.RigName) ? PortalCheck.AaoWarning(root) : null;
+            EditorUtility.DisplayDialog("Echo Portals", (warning != null ? warning + "\n\n" : "") + "Enter play mode (so VRCFury builds the avatar), then select it.", "OK");
+            return;
+        }
         Debug.Log("[Echo Portals] check\n" + PortalCheck.Run(root));
     }
 
@@ -321,7 +326,7 @@ public static class PortalInstaller
             try { PortalGuides.Unlink(entry.Key, hide, false); }
             catch (Exception e) { Debug.LogWarning("[Portal] Could not clear old face links: " + e.Message); }
         }
-        if (whole.Count > 0) Debug.LogWarning($"[Portal] Parts without bones stay whole by default. {PortalRigid.How} Parts: " +
+        if (whole.Count > 0) Debug.LogWarning("[Portal] " + PortalRigid.Help + " Left whole by default: " +
             string.Join(", ", whole.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root))));
     }
 

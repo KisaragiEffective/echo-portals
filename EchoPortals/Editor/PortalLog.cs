@@ -13,8 +13,8 @@ using VRC.SDKBase.Editor.BuildPipeline;
 // Logs/EchoPortals/last-build.txt with the question: it holds no account data, only your project's names and versions.
 public static class PortalLog
 {
-    public const string ToolVersion = "0.2.8";
-    static string file;
+    public const string ToolVersion = "0.2.9";
+    static string file, avatarName;
     static int errors;
     static bool pointed;
     static readonly object gate = new object();
@@ -34,6 +34,7 @@ public static class PortalLog
     public static void Begin(GameObject avatar)
     {
         End(null);
+        avatarName = avatar.name.Replace("(Clone)", "").Trim();
         try
         {
             Directory.CreateDirectory(Folder);
@@ -98,7 +99,7 @@ public static class PortalLog
         {
             errors++;
             // the build may stop in someone else's step and never reach ours: say where the log is, once, after the error
-            if (!pointed && !message.StartsWith("[Echo Portals]")) { pointed = true; EditorApplication.delayCall += () => Debug.LogWarning($"[Echo Portals] an error happened during this avatar build. Versions, settings and the full error are in {Last} (send this file when asking for help)."); }
+            if (!pointed && !message.StartsWith("[Echo Portals]")) { pointed = true; EditorApplication.delayCall += () => Debug.LogWarning($"[Echo Portals] an error happened during this avatar build. Versions, settings and the full error are in {Last} (send this file when asking for help; take out private names and folder paths first)."); }
         }
         Write($"{DateTime.Now:HH:mm:ss} {type.ToString().ToUpperInvariant()} {message}");
         if (bad && !message.StartsWith("[Echo Portals]") && !string.IsNullOrEmpty(stack)) Write("    " + stack.Trim().Replace("\n", "\n    "));
@@ -119,9 +120,14 @@ public static class PortalLog
     // a build that stops never reaches the end step: tell where the log is, once, as the editor settles
     public static void Failed(string step, Exception e)
     {
-        Write($"{DateTime.Now:HH:mm:ss} FAILED in {step}: {e}");
-        Debug.LogError($"[Echo Portals] {step} failed, build stopped: {e.Message}\nFull details: {Last} (send this file when asking for help)");
-        End("BUILD STOPPED in " + step);
+        try
+        {
+            Write($"{DateTime.Now:HH:mm:ss} FAILED in {step}: {e}");
+            Debug.LogError($"[Echo Portals] {step} failed, build stopped: {e.Message}\nFull details: {Last} (send this file when asking for help; take out private names and folder paths first)");
+            PortalBuildFailure.Queue(avatarName, step, e.Message, file);
+        }
+        catch { }   // reporting a failure must never throw into the SDK
+        finally { End("BUILD STOPPED in " + step); }
     }
 
     [MenuItem("Tools/Echo Portals/Open the last build log")]

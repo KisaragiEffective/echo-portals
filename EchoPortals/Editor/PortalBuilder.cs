@@ -227,7 +227,7 @@ public static class PortalBuilder
                 if (cant != null) throw new InvalidOperationException(cant);
             }
             // copies are found by name (mirror, check, swaps): a second skin with the same name gets a qualified copy name
-            if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
+            if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (the build sends it through the portal together with its plug)"); continue; }
             ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(PortalMat).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
@@ -252,8 +252,8 @@ public static class PortalBuilder
         var rigid = RigidParts(root).Select(r => AnimationUtility.CalculateTransformPath(r.transform, root.transform) + (ActiveUnder(r.transform, root.transform) && r.enabled ? "" : " (off)")).ToList();
         if (onlyBoneless) report.AppendLine("WARNING Only parts without bones can be cut. Installed as portal bodies: " +
             string.Join(", ", portalSkins.Select(p => AnimationUtility.CalculateTransformPath(p.skin.transform, root.transform))));
-        else ReportWhole(root, report);
-        if (rigid.Count > 0) report.AppendLine($"WARNING {rigid.Count} rigid part(s) stay whole by default. {PortalRigid.How} Parts: " +
+        else rigid.AddRange(WholeParts(root, null).Select(s => AnimationUtility.CalculateTransformPath(s.transform, root.transform)));
+        if (rigid.Count > 0) report.AppendLine($"WARNING {PortalRigid.Help} Left whole by default ({rigid.Count}): " +
             string.Join(", ", rigid.Take(8)) + (rigid.Count > 8 ? $" (+{rigid.Count - 8} more)" : ""));
 
         // rig
@@ -374,14 +374,6 @@ public static class PortalBuilder
         CandidateSkins(avatar).Where(s => (!rig || !s.transform.IsChildOf(rig) && (!s.rootBone || !s.rootBone.IsChildOf(rig))) &&
             (Whole(s) || PortalRootBones.RecordedWhole(avatar.transform, s))).ToList();
 
-    internal static List<SkinnedMeshRenderer> ReportWhole(GameObject avatar, StringBuilder report)
-    {
-        var rig = avatar.transform.Find(RigName);
-        var parts = WholeParts(avatar, rig);
-        if (parts.Count > 0) report.AppendLine($"WARNING Parts without bones stay whole by default. {PortalRigid.How} Parts: " +
-            string.Join(", ", parts.Select(s => AnimationUtility.CalculateTransformPath(s.transform, avatar.transform))));
-        return parts;
-    }
     internal static HashSet<string> RetiredPaths(Transform root)
     {
         var rig = root.Find(RigName);
@@ -497,7 +489,7 @@ public static class PortalBuilder
             if (!s.sharedMesh || s.transform.IsChildOf(rig) || EditorOnly(s.transform) || s.rootBone == frameA || Whole(s)) continue;
             var path = AnimationUtility.CalculateTransformPath(s.transform, root.transform);
             if (names != null && !names.Contains(s.name) && !names.Contains(path)) continue;
-            if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (VRCFury deforms it at runtime; a copy can't follow)"); continue; }
+            if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (the build sends it through the portal together with its plug)"); continue; }
             // an existing copy keeps its name; a second skin with a taken name gets a qualified copy name
             var copyName = NewCopyName(s, root.transform, taken);
             if (copyName == null) { report.AppendLine($"skip {path}: a copy for that name and place already exists"); continue; }

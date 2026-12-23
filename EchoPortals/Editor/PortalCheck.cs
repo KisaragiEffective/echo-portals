@@ -15,12 +15,31 @@ public static class PortalCheck
     // Compatibility for external editor scripts that ask about this specific family.
     public static bool IsPoiyomi(Material m) => PortalShaders.Poiyomi.Recognizes(m);
 
+    // AAO reads the root component, then removes it during NDMF. Keep the warning for the play-mode check.
+    internal static string AaoWarning(GameObject avatar)
+    {
+        try
+        {
+            var aao = avatar.GetComponents<MonoBehaviour>().FirstOrDefault(m => m && m.GetType().FullName == "Anatawa12.AvatarOptimizer.TraceAndOptimize");
+            if (!aao) return null;
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+            if (aao.GetType().GetField("removeUnusedObjects", flags)?.GetValue(aao) is true)
+                return "WARNING AAO Trace And Optimize can remove the blue portal's frame (FrameA), which stops the build. " +
+                    "Untick \"Remove unused Objects Automatically\" on the avatar before uploading.";
+        }
+        catch { }   // unknown AAO version
+        return null;
+    }
+
     public static string Run(GameObject avatar)
     {
         var sb = new StringBuilder();
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         if (!rig) return "no portal rig";
+        var notes = PortalRootBones.NotesFor(avatar);
+        var aao = AaoWarning(avatar);
+        if (aao != null && !notes.Contains(aao)) sb.AppendLine(aao);
         var copyRoot = rig.Find("PortalB/Copy");
         var installed = PortalBuilder.Wearers(root, rig);
         var wearer = PortalBuilder.ByPath(root, installed);
@@ -65,7 +84,7 @@ public static class PortalCheck
                                    || b.propertyName.StartsWith("m_Materials", StringComparison.Ordinal);
                 if (!interesting) continue;   // blendshapes are linked by VRCFury BlendShape Link
                 if (shown && clip == shown && b.propertyName == "m_Enabled") continue;
-                if (privateCurve(s, b)) continue;
+                if (privateCurve(s, b) || PortalSps.BendGate(clip, b)) continue;
                 // the avatar's own Poiyomi Dissolve: since 0.2.6 it isn't the cut any more, so it is mirrored like any other
                 if (b.propertyName.StartsWith("material.", StringComparison.Ordinal) && b.propertyName.IndexOf("Dissolve", StringComparison.Ordinal) >= 0)
                 {
@@ -169,8 +188,7 @@ public static class PortalCheck
         }
         var sps = Type.GetType("VF.Component.VRCFuryHapticPlug, VRCFury");
         bool Sps(Transform t) { if (sps == null) return false; for (var x = t; x && x != root; x = x.parent) if (x.GetComponent(sps)) return true; var scope = t.parent && t.parent != root ? t.parent : t; return scope.GetComponentsInChildren(sps, true).Length > 0; }
-        var wholeReport = new StringBuilder();
-        var whole = PortalBuilder.ReportWhole(avatar, wholeReport);
+        var whole = PortalBuilder.WholeParts(avatar, rig);
         var outside = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && !installed.Contains(s) && s.sharedMesh && !whole.Contains(s) && !Sps(s.transform)
                         && s.sharedMaterials.Any(m => PortalShaders.Named(m) != null)
@@ -180,8 +198,8 @@ public static class PortalCheck
                                          : $"NOT PORTAL BODIES but can be shown ({outside.Count}, never cut or copied): {string.Join(", ", outside)}");
         var rigid = PortalBuilder.RigidParts(avatar).Where(r => CanShow(r.transform) && (r.enabled || toggled.Contains(AnimationUtility.CalculateTransformPath(r.transform, root)))).Select(r => AnimationUtility.CalculateTransformPath(r.transform, root)).ToList();
         var results = PortalRigid.Report(avatar).ToList();
-        if (results.Count > 0 || rigid.Count > 0 || whole.Count > 0) sb.AppendLine("RIGID PARTS: " + PortalRigid.How);
-        sb.Append(wholeReport);
+        rigid.AddRange(whole.Select(s => P(s.transform)));
+        if (results.Count > 0 || rigid.Count > 0) sb.AppendLine(PortalRigid.Help);
         foreach (var result in results) sb.AppendLine("  " + result);
         if (rigid.Count > 0) sb.AppendLine($"  Still whole ({rigid.Count}): {string.Join(", ", rigid)}");
         // portal bodies another tool took off Echo's frame (PortalRootBones): the install made them, the build lost them
@@ -189,7 +207,7 @@ public static class PortalCheck
         if (orphans.Count > 0) sb.AppendLine($"WARNING LOST PORTAL BODIES ({orphans.Count}): their copy exists, but the mesh isn't on Echo's frame, so it's never cut: {string.Join("; ", orphans)}. Remove Echo Portals from the avatar and install it again.");
         var cutOff = PortalRootBones.CutButNotBodies(avatar);
         if (cutOff.Count > 0) sb.AppendLine($"WARNING CUT MATERIAL OFF THE FRAME ({cutOff.Count}): these meshes wear a portal material but aren't portal bodies (another tool changed their root bone?): {string.Join(", ", cutOff)}");
-        foreach (var note in PortalRootBones.NotesFor(avatar)) sb.AppendLine("last build: " + note);
+        foreach (var note in notes) sb.AppendLine("last build: " + note);
         var local = PortalRestPose.NotesFor(avatar);
         if (local.Count > 0) sb.AppendLine($"LOCAL-SPACE ({local.Count}): Poiyomi features in local space (local UVs, a local dissolve, ...) follow the portal frame instead of the body here: {string.Join("; ", local)}");
 

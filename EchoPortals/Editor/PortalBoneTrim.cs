@@ -20,7 +20,7 @@ public static class PortalBoneTrim
 
     // A late optional pass trims only its own links. Leave all earlier results and the world/local relays alone.
     internal static string Apply(GameObject avatar, List<VRCParentConstraint> links,
-        List<VRCParentConstraint> existing = null, List<VRCScaleConstraint> scales = null)
+        List<VRCParentConstraint> existing = null, List<VRCScaleConstraint> scales = null, Action<int> projected = null)
     {
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
@@ -92,7 +92,14 @@ public static class PortalBoneTrim
             var src = c.Sources[0].SourceTransform;
             bool rigid = existing?.Contains(c) == true;
             if (!src || src.IsChildOf(rig) || !src.IsChildOf(root) || src.name != c.transform.name && !rigid) continue;
-            if ((scaled.Contains(src) || (rigid || links != null) && src.GetComponent<UnityEngine.Animations.ScaleConstraint>()) && !c.GetComponent<VRCScaleConstraint>())
+            bool addScale = (scaled.Contains(src) || (rigid || links != null) && src.GetComponent<UnityEngine.Animations.ScaleConstraint>()) && !c.GetComponent<VRCScaleConstraint>();
+            if (projected != null)
+            {
+                if (addScale) scaleAdded++;
+                if (!moving.Contains(src)) removed++;
+                continue;
+            }
+            if (addScale)
             {
                 // a parent constraint carries no scale: limb scaling would make the copy's arms / legs a few % off (1.5 cm at the hand)
                 var sc = c.gameObject.AddComponent<VRCScaleConstraint>();
@@ -107,6 +114,7 @@ public static class PortalBoneTrim
             removed++;
         }
         int total = avatar.GetComponentsInChildren<VRCConstraintBase>(true).Length;
+        projected?.Invoke(total + scaleAdded - removed);
         return $"[Portal] bone trim: {removed} copied-bone constraints removed (static wearer bones), {kept} kept (moving: humanoid, {pbs} PhysBones, constraints, {curves} clip-animated transforms); {scaleAdded} scale constraints added (limb scaling on {scaled.Count} bones); avatar now {total} constraints";
     }
 }

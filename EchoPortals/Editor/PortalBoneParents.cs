@@ -59,7 +59,7 @@ public static class PortalBoneParents
         return Make(bone);
     }
 
-    static void Follow(Transform c, Transform w, bool local)
+    internal static void Follow(Transform c, Transform w, bool local)
     {
         var k = c.gameObject.AddComponent<VRCParentConstraint>();
         k.Sources.Add(new VRCConstraintSource(w, 1f, Vector3.zero, Vector3.zero));
@@ -82,11 +82,15 @@ public static class PortalBoneParents
         List<SkinnedMeshRenderer> bodies = null;
         HashSet<Transform> moving = null;
         var inserted = new SortedSet<string>(StringComparer.Ordinal);
-        var unmatched = new SortedSet<string>(StringComparer.Ordinal);   // copies with loose bones whose mesh no longer matches their wearer's
+        // The copied hips follow yours in position and rotation only. If a parent of yours has a scale (an armature exported at
+        // 100, or one you resized), the copy needs it too, or the whole copy comes out in another size.
+        var hipsScale = (root.worldToLocalMatrix * hips.localToWorldMatrix).lossyScale;
+        int resized = 0;
         foreach (var skeleton in skeletons)
         {
             var hipsCopy = skeleton.Find(hips.name);
             if (!hipsCopy) continue;
+            if ((hipsCopy.localScale - hipsScale).magnitude > 1e-4f * hipsScale.magnitude) { hipsCopy.localScale = hipsScale; resized++; }
             var copyOf = Copies(root, rig, hips, hipsCopy);
             Transform GetCopy(Transform w) => Ensure(w, hips, copyOf, (src, _) => { made++; inserted.Add(src.name); });
             var sourceOf = copyOf.ToDictionary(kv => kv.Value, kv => kv.Key);
@@ -124,7 +128,7 @@ public static class PortalBoneParents
                 // a build tool's new mesh for the wearer (Modular Avatar / NDMF keep it in their generated assets): same vertices,
                 // same bone slots, and every vertex on the same slots (a tool that reorders the bones keeps all the counts)
                 bool refit = !sameMesh && Refit(wm, cm);
-                if (wb.Length != cb.Length || !sameMesh && !refit) { unmatched.Add(c.name); continue; }
+                if (wb.Length != cb.Length || !sameMesh && !refit) continue;   // WarnLoose checks what still matters after the last repair
                 int n = 0;
                 for (int i = 0; i < wb.Length; i++)
                 {
@@ -140,16 +144,226 @@ public static class PortalBoneParents
                 if (refit && !BindposesEqual(wm, cm)) { c.sharedMesh = wm; meshes++; }
             }
         }
-        // information only: a bone slot that was already empty on your mesh, or a bone outside the hips, is loose too
-        var note = unmatched.Count == 0 ? "" : $"{string.Join(", ", unmatched)}: some of the copy's bones have no bone to follow, and another tool changed your mesh, " +
-            "so Echo can't match them here. If that part is stretched or sits far off on the copy, remove Echo Portals and install it again";
-        if (moved == 0 && made == 0 && rebound == 0 && meshes == 0) return note.Length > 0 ? "[Portal] bone parents: " + note : null;
-        if (note.Length > 0) note = "; " + note;
+        if (resized > 0) Debug.Log($"[Portal] bone parents: your armature is scaled, {resized} copied skeleton(s) set to its size ({hipsScale.x:0.####})");
+        int repaired = RepairSkins(root, rig, hips);
+        if (repaired > 0) Debug.Log($"[Portal] bone parents: {repaired} copies matched to cut meshes or Scale Adjuster bones");
+        if (moved == 0 && made == 0 && rebound == 0 && meshes == 0) return null;
         if (moved == 0 && made == 0)
-            return $"[Portal] bone parents: copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "") + note;
+            return $"[Portal] bone parents: copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "");
         return $"[Portal] bone parents: a build tool changed your skeleton; {moved} copied bones moved to their bones' new parents, {made} bones in between copied ({string.Join(", ", inserted)})" +
             (rebound > 0 || meshes > 0 ? $"; copy skins put on their wearers' bones: {rebound} bones" + (meshes > 0 ? $", {meshes} refitted meshes taken over" : "") : "") +
-            (outside > 0 ? $"; {outside} copied bones kept (their bones' parents are outside the hips)" : "") + note;
+            (outside > 0 ? $"; {outside} copied bones kept (their bones' parents are outside the hips)" : "");
+    }
+
+    static bool ScaleProxy(Transform t) => t && t.name == "ScaleProxy" && t.localPosition == Vector3.zero
+        && t.localRotation == Quaternion.identity && t.localScale != Vector3.one;
+
+    // MA's cutter keeps the vertices and triangles it didn't remove in order. Match influences by their
+    // transforms, not the slot numbers or bind poses (Merge Armature can refit them).
+    static void ProveCut(SkinnedMeshRenderer w, SkinnedMeshRenderer c, Transform[] wb, Transform[] followed)
+    {
+        var (original, bones, before, slots) = PortalRootBones.Original(w);
+        var wm = w.sharedMesh; var cm = c.sharedMesh;
+        if (!original) throw new Exception("missing original mesh");
+        if (Application.isPlaying && (!original.isReadable || before && !before.isReadable)) throw new Exception("unreadable original mesh");
+        if (wm.vertexCount == 0 || original.vertexCount != cm.vertexCount || original.subMeshCount != cm.subMeshCount || wm.subMeshCount != cm.subMeshCount
+            || c.sharedMaterials.Length != slots || w.sharedMaterials.Length != slots || bones.Length != followed.Length || original.bindposes.Length != bones.Length
+            || wb.Length > bones.Length || cm.bindposeCount != bones.Length
+            || cm != original && !SameWeights(cm, original)) throw new Exception("changed copy or slots");
+        var src = original.vertices; var dst = wm.vertices;
+        List<Vector4> UV(Mesh m) { var uv0 = new List<Vector4>(); m.GetUVs(0, uv0); return uv0; }
+        var uv = UV(original); var cut = UV(wm);
+        if (uv.Count != src.Length || cut.Count != dst.Length || cm != original && !UV(cm).SequenceEqual(uv)) throw new Exception("missing or changed UVs");
+        // VRCFury can bake away a resting shape. Require the pre-bake position and the same baked position on the copy.
+        bool baked = before && before.vertexCount == dst.Length && before.blendShapeCount > wm.blendShapeCount;
+        var rest = baked ? before.vertices : dst;
+        var copy = cm == original ? src : cm.vertices;
+        bool copyBaked = cm.blendShapeCount < original.blendShapeCount;
+        // both sides of a hair card share position, UV and weights
+        var facing = original.normals; var turned = wm.normals;
+        bool normals = !baked && facing.Length == src.Length && turned.Length == dst.Length;
+        var a = original.GetBonesPerVertex(); var b = wm.GetBonesPerVertex();
+        var x = original.GetAllBoneWeights(); var y = wm.GetAllBoneWeights();
+        var map = new int[dst.Length];
+        var used = new bool[256];
+        bool Match(int i, int j, int from, int to)
+        {
+            if (!uv[i].Equals(cut[j]) || src[i] != rest[j] || a[i] != b[j] || a[i] == 0 || normals && facing[i] != turned[j]) return false;
+            if (copy[i] != dst[j] && (src[i] != dst[j] || !copyBaked)) return false;
+            Array.Clear(used, 0, a[i]);
+            for (int k = from; k < from + a[i]; k++)
+            {
+                var weight = x[k];
+                // MA may have destroyed the merged outfit bone. Its installed copy follows the merge target.
+                var t = bones[weight.boneIndex];
+                if (!t && !ReferenceEquals(t, null)) t = followed[weight.boneIndex];
+                int n = 0;
+                for (; n < b[j]; n++)
+                {
+                    var other = y[to + n];
+                    var bone = wb[other.boneIndex];
+                    if (!used[n] && (bone == t || ScaleProxy(bone) && bone.parent == t) && Mathf.Abs(weight.weight - other.weight) <= 1e-4f) break;
+                }
+                if (n == b[j]) return false;
+                used[n] = true;
+            }
+            return true;
+        }
+        for (int i = 0, j = 0, from = 0, to = 0; j < dst.Length; j++)
+        {
+            while (i < src.Length && !Match(i, j, from, to)) from += a[i++];
+            if (i == src.Length) throw new Exception("vertices or bone weights changed");
+            map[j] = i; from += a[i++]; to += b[j];
+        }
+        for (int s = 0; s < wm.subMeshCount; s++)
+        {
+            if (wm.GetTopology(s) != MeshTopology.Triangles || original.GetTopology(s) != MeshTopology.Triangles || cm.GetTopology(s) != MeshTopology.Triangles)
+                throw new Exception("not triangles");
+            var was = original.GetTriangles(s); var now = wm.GetTriangles(s);
+            if (cm != original && !cm.GetTriangles(s).SequenceEqual(was)) throw new Exception("copy triangles changed");
+            // MA leaves one 0,0,0 triangle in an emptied material slot.
+            int end = now.Length == 3 && now.All(v => v == 0) ? 0 : now.Length;
+            int p = 0;
+            for (int k = 0; k < was.Length; k += 3)
+            {
+                int u = was[k], v = was[k + 1], z = was[k + 2];
+                if (p < end && map[now[p]] == u && map[now[p + 1]] == v && map[now[p + 2]] == z) p += 3;
+            }
+            if (p != end) throw new Exception("triangles changed slots or order");
+        }
+    }
+
+    static readonly Dictionary<SkinnedMeshRenderer, string> refused = new();
+    static bool MenuCut(Transform[] bones) => bones.Any(b => b && b.name.StartsWith("NaNimatedBone for ", StringComparison.Ordinal));
+
+    // Run after the usual repairs. A cut mesh is only taken over on a copy that already hangs on bones it doesn't have: a copy
+    // that works stays as it is (it may show what the wearer cut away). Each copy gets its own transaction, including all intermediate bones.
+    static int RepairSkins(Transform root, Transform rig, Transform hips)
+    {
+        refused.Clear();
+        var pairs = PortalRootBones.RecordedCopies(root);
+        if (pairs == null) return 0;
+        int repaired = 0;
+        Transform[] bakes = null;
+        var taken = new HashSet<SkinnedMeshRenderer>();   // full portaling's twin hangs on your own bones: it takes the cut mesh when an exit's copy did
+        foreach (var container in PortalExits.Copies(rig))
+        {
+            var exit = container.parent;
+            bool twin = exit.name == "Twin";
+            var skeleton = exit.Find("Flip") ?? exit.Find("Body");
+            var h = skeleton ? skeleton.Find(hips.name) : null;
+            Dictionary<Transform, Transform> copies = null;
+            foreach (var pair in pairs)
+            {
+                var w = pair.Key;
+                if (!w || !w.sharedMesh || !w.transform.IsChildOf(root) || w.transform.IsChildOf(rig) || PortalRigid.Wearer(w)) continue;
+                var c = pair.Value.FirstOrDefault(r => r && r.transform.IsChildOf(container));
+                if (!c || !c.sharedMesh) continue;
+                var wm = w.sharedMesh; var cm = c.sharedMesh;
+                var wb = w.bones; var cb = c.bones;
+                bool cut = wm.vertexCount < cm.vertexCount;
+                if (MenuCut(wb) || (cut ? !(twin && taken.Contains(w)) && Affected(w, c, skeleton, rig) == 0 : twin || wb.Length != cb.Length || !wb.Any(ScaleProxy))) continue;
+                var made = new List<Transform>();
+                var bounds = c.localBounds;
+                float[] weights = null;
+                void Set(Mesh mesh, Transform[] bones)
+                {
+                    if (cut) c.sharedMesh = mesh;
+                    c.bones = bones;
+                    if (!cut) return;
+                    c.localBounds = bounds;
+                    for (int i = 0; i < mesh.blendShapeCount; i++)
+                    {
+                        int old = mesh == cm ? i : cm.GetBlendShapeIndex(mesh.GetBlendShapeName(i));
+                        c.SetBlendShapeWeight(i, old >= 0 ? weights[old] : w.GetBlendShapeWeight(i));
+                    }
+                }
+                bool changed = false;
+                try
+                {
+                    if (!PortalRootBones.SameRecordedMesh(root, w, c) || !twin && !h || Application.isPlaying && (!wm.isReadable || !cm.isReadable))
+                        throw new Exception("missing original mesh, readable data or copied hips");
+                    copies ??= twin ? new() : Copies(root, rig, hips, h);
+                    var sources = copies.ToDictionary(kv => kv.Value, kv => kv.Key);
+                    var followed = cb.Select(b => twin ? b : b && sources.TryGetValue(b, out var t) ? t : null).ToArray();
+                    var slots = cut ? Enumerable.Range(0, wb.Length).ToArray() : wm.GetAllBoneWeights().Where(x => x.weight > 0)
+                        .Select(x => x.boneIndex).Distinct().Where(i => ScaleProxy(wb[i]) && followed[i] && wb[i].parent == followed[i]).ToArray();
+                    if (!cut && slots.Length == 0) continue;
+                    var poses = wm.bindposes;
+                    if (poses.Length != wb.Length || slots.Any(i => !poses[i].ValidTRS() || !wb[i] || !wb[i].IsChildOf(hips) || wb[i].IsChildOf(rig)))
+                        throw new Exception("missing bind poses or bones outside the hips");
+                    bakes ??= root.GetComponentsInChildren<Transform>(true).Where(t => !t.IsChildOf(rig) && PortalSps.IsBake(t)).ToArray();
+                    if (PortalSps.PlugSkin(w, wb, hips, root, bakes)) throw new Exception("SPS plug");
+                    if (cut)
+                    {
+                        ProveCut(w, c, wb, followed);
+                        weights = Enumerable.Range(0, cm.blendShapeCount).Select(c.GetBlendShapeWeight).ToArray();
+                        for (int i = 0; i < weights.Length; i++)
+                        {
+                            int j = wm.GetBlendShapeIndex(cm.GetBlendShapeName(i));
+                            if (j < 0 || cm.GetBlendShapeFrameCount(i) != wm.GetBlendShapeFrameCount(j))
+                                throw new Exception("missing shape or frames for " + cm.GetBlendShapeName(i));
+                        }
+                    }
+                    // only the slot moves here, the copy keeps its mesh: VRCFury may have baked shapes away on one side
+                    else if (wm != cm && (wm.vertexCount != cm.vertexCount || wm.bindposes.Length != cm.bindposes.Length || !SameWeights(wm, cm))) throw new Exception("bone slots changed");
+                    var next = cut ? new Transform[wb.Length] : c.bones;
+                    foreach (int i in slots)
+                    {
+                        next[i] = twin ? wb[i] : Ensure(wb[i], hips, copies, (_, _) => { }, made.Add);
+                        if (!next[i] || ScaleProxy(wb[i]) && next[i].localScale != wb[i].localScale) throw new Exception("missing or differently scaled copied bone");
+                    }
+                    if (made.Count > 0) CheckLimit(root, rig, bakes.Length);
+                    changed = true;
+                    Set(wm, next);
+                    if (cut) taken.Add(w);
+                    repaired++;
+                }
+                catch (Exception e)
+                {
+                    refused[c] = (cut ? "Couldn't take over the cut mesh" : "Couldn't follow Scale Adjuster") + $" ({e.Message}).";
+                    if (changed) try { Set(cm, cb); }
+                    catch (Exception restore) { Debug.LogWarning("[Portal] Could not restore a copy: " + restore.Message); }
+                    for (int i = made.Count - 1; i >= 0; i--)
+                        try { if (made[i]) UnityEngine.Object.DestroyImmediate(made[i].gameObject); }
+                        catch (Exception remove) { Debug.LogWarning("[Portal] Could not remove a copied bone: " + remove.Message); }
+                    copies = null;
+                }
+            }
+        }
+        return repaired;
+    }
+
+    static void CheckLimit(Transform root, Transform rig, int bakes)
+    {
+        int all = root.GetComponentsInChildren<UnityEngine.Animations.IConstraint>(true).Length;
+        if (!PortalBuilder.Frame(rig.Find("PortalA")).GetComponent<VRCParentConstraint>()) all++;
+        // Allow for the SPS root relays and, conservatively, a copy of every wearer constraint per bake.
+        if (bakes > 0) all += 2 + bakes * root.GetComponentsInChildren<VRCConstraintBase>(true).Count(c => !c.transform.IsChildOf(rig));
+        PortalBoneTrim.Apply(root.gameObject, null, projected: n => all += n);
+        if (all > PortalPlanner.ConstraintCap) throw new Exception($"following them could bring the avatar to {all} constraints, over the limit of {PortalPlanner.ConstraintCap}");
+    }
+
+    // vertices that hang on a bone the copy doesn't have, unless the wearer had none there either (or Echo's own frame)
+    static int Affected(SkinnedMeshRenderer w, SkinnedMeshRenderer c, Transform skeleton, Transform rig)
+    {
+        var mesh = c.sharedMesh;
+        var bones = c.bones;
+        if (Application.isPlaying && !mesh.isReadable || bones.Length >= mesh.bindposeCount && !bones.Any(b => !b || b == skeleton)) return 0;
+        bool Fine(Transform[] on, int i) => on != null && on.Length == bones.Length && i < on.Length && (ReferenceEquals(on[i], null) || on[i] && on[i].IsChildOf(rig));
+        var original = PortalRootBones.Original(w).bones;
+        var now = w.sharedMesh.vertexCount == mesh.vertexCount ? w.bones : null;
+        var counts = mesh.GetBonesPerVertex();
+        var weights = mesh.GetAllBoneWeights();
+        int affected = 0;
+        for (int v = 0, start = 0; v < counts.Length; start += counts[v], v++)
+            for (int i = start; i < start + counts[v]; i++)
+            {
+                var x = weights[i];
+                if (x.weight > 0 && (x.boneIndex >= bones.Length || !bones[x.boneIndex] || bones[x.boneIndex] == skeleton)
+                    && !Fine(original, x.boneIndex) && !Fine(now, x.boneIndex)) { affected++; break; }
+            }
+        return affected;
     }
 
     internal sealed class Spaces
@@ -280,6 +494,38 @@ public static class PortalBoneParents
             if (pivot) throw;
             Debug.LogWarning($"[Portal] These copies stay at the ring ({e.Message}): {string.Join(", ", parts)}");
             return 0;
+        }
+    }
+
+    // After Outside (including any rollback). A cutter can change the wearer's mesh, so count on the copy alone.
+    internal static void WarnLoose(Transform root, Transform rig)
+    {
+        var wearers = PortalBuilder.Wearers(root, rig);
+        var menu = new HashSet<SkinnedMeshRenderer>();
+        foreach (var container in PortalExits.Copies(rig))
+        {
+            var exit = container.parent;
+            var skeleton = exit.Find("Flip") ?? exit.Find("Body");
+            if (!skeleton && exit.name != "Twin") continue;
+            foreach (var pair in PortalBuilder.CopyPairs(container, wearers, root))
+            {
+                var w = pair.Key;
+                var c = pair.Value;
+                if (PortalRigid.Wearer(w) || !w.sharedMesh || !c.sharedMesh) continue;
+                try
+                {
+                    var mesh = c.sharedMesh;
+                    if (MenuCut(w.bones) && menu.Add(w))
+                        Debug.LogWarning($"[Portal] A menu removes part of '{w.name}' (Modular Avatar Mesh Cutter or Shape Changer with Delete). The portal copy may keep showing that part.");
+                    int affected = Affected(w, c, skeleton, rig);
+                    if (affected == 0) continue;
+                    var path = UnityEditor.AnimationUtility.CalculateTransformPath(c.transform, root);
+                    Debug.LogWarning($"[Portal] '{path}' may stretch at the ring. Loose bones affect {affected}/{mesh.vertexCount} vertices " +
+                        $"({100.0 * affected / mesh.vertexCount:0.###}%). {(refused.TryGetValue(c, out var reason) ? reason + " " : "")}If it does: remove Echo Portals from the avatar and install it again. " +
+                        "If that doesn't help and you use Modular Avatar: remove Echo Portals, right-click the avatar > Modular Avatar > Manual Bake Avatar, then install Echo Portals on the baked copy.");
+                }
+                catch (Exception e) { Debug.LogWarning($"[Portal] Couldn't check the bones of '{c.name}': " + e.Message); }
+            }
         }
     }
 

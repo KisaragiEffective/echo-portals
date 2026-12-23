@@ -48,6 +48,8 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         int skipped = spaces?.skipped ?? 0;
         int optional = spaces?.automatic ?? PortalBoneParents.Outside(avatar, rig, cons, out skipped);
         if (spaces == null) cons += optional;
+        try { PortalBoneParents.WarnLoose(avatar.transform, rig); }
+        catch (Exception e) { Debug.LogWarning("[Portal] Couldn't check the copy's bones: " + e.Message); }
         int contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;
         // full portaling hides your own meshes with _PortalHide: a shader the patcher skipped would leave you visible
         // next to the twin
@@ -59,19 +61,23 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
                 .Select(m => m.name).Distinct().ToList();
             if (unhidden.Count > 0)
             {
-                Debug.LogError($"[Portal] build stopped: full portaling can't hide these materials ({string.Join(", ", unhidden)}): their shader wasn't patched. Unlock and re-lock them, or turn full portaling off in Tools > Echo Portals > Planner.");
-                PortalLog.End("BUILD STOPPED: materials without the hide switch");
+                PortalLog.Failed("full portaling", new Exception($"Echo can't hide these materials on your avatar because their shaders weren't patched: " +
+                    $"{string.Join(", ", unhidden)}. Unlock and re-lock them, or turn full portaling off in Tools > Echo Portals > Planner."));
                 return false;
             }
         }
         // for the planner: what this avatar really came to (SPS adds contacts only at build)
+        var receivers = PortalSps.CopyWriters(rig);
+        int dropped = PortalSps.DropIfOver(contacts, receivers);
+        if (dropped > 0) contacts = avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Length;
+        int writers = receivers.Length - dropped;
         UnityEditor.EditorPrefs.SetString(PortalPlanner.BuildKey(avatar), $"{cons}|{contacts}|{PortalExits.BodyCopies(rig)}|{PortalRigid.AddedConstraints(avatar)}|{(PortalFull.Installed(rig) ? avatar.GetComponentsInChildren<VRC.Dynamics.ContactBase>(true).Count(k => k.name == "PortalBodyProbe" || k.name == "FullSense") : 0)}|{System.DateTime.Now:yyyy-MM-dd HH:mm}" +
-            (optional + skipped > 0 ? $"|{optional}|{skipped}" : ""));
+            (optional + skipped + writers > 0 ? $"|{optional}|{skipped}" : "") + (writers > 0 ? $"|{writers}" : ""));
         if (cons > 2000 || contacts > 256)
         {
-            Debug.LogError($"[Portal] build stopped: {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +
-                           "Use fewer bodies in Tools > Echo Portals > Planner.");
-            PortalLog.End("BUILD STOPPED: over VRChat's limits");
+            PortalLog.Failed("VRChat limits", new Exception($"Your avatar has {cons} constraints (VRChat allows 2,000) and {contacts} contacts (allows 256). " +
+                (cons > 2000 ? "Remove extra exits or the clone in Tools > Echo Portals > Planner. " : "") +
+                (contacts > 256 ? "Turn full portaling off in the Planner if you use it, or remove contacts (SPS sockets, touch toys) from the avatar." : "")));
             return false;
         }
         return true;
@@ -269,7 +275,8 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         var root = avatar.transform;
         var pA = rig.Find("PortalA");
         var frame = pA ? PortalBuilder.Frame(pA) : null;
-        if (!frame) throw new Exception("the blue portal's frame (Portal/PortalA/.../FrameA) wasn't found");
+        if (!frame) throw new Exception("The blue portal's frame (FrameA) is missing. If you use AAO Trace And Optimize, " +
+            "untick \"Remove unused Objects Automatically\" and build again. Otherwise check whether another tool removed the frame.");
         bool added = !frame.GetComponent<VRCParentConstraint>();
         // set in full every build (active, weight 1, not frozen, head source, lift): a follow switched off or frozen in the
         // scene would hide you again; an install's own keeps the turn it got at install (its SDF faces match it)

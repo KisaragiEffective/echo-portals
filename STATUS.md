@@ -1,16 +1,14 @@
 # Echo Portals: status
 
-*Last updated: December 22, 2026*
+*Last updated: December 23, 2026*
 
 This page says where Echo Portals stands: what has been tested, what hasn't, and what comes next. It is updated whenever that changes.
 
 ## Current version
 
-**Stable: [v0.2.8](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.8).** More of your avatar goes through the portal: helmets, weapons and, if you tick them, rigid parts. Tested in Unity, not in VRChat yet. It also has everything from v0.2.7, where the cut follows your avatar's size.
+**Stable: [v0.2.9](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.9).** SPS 3 avatars build again and the plug bends at the exit, several problems with toys and sockets are fixed, Modular Avatar outfits with a Mesh Cutter and a Bone Proxy no longer stretch, and the copy has the right size when your avatar's *Armature* object is scaled. Tested in Unity, not in VRChat yet. It has everything from v0.2.9-beta.1 and v0.2.8. There is no newer beta at the moment.
 
-**Beta: [v0.2.9-beta.1](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.9-beta.1).** For avatars with SPS, and for avatars whose portal copy comes out too small or too big. SPS 3 avatars build again, and several problems with toys and sockets are fixed. Tested in Unity, not in VRChat yet. Neither fits your avatar? Stay on v0.2.8.
-
-If something in v0.2.8 is worse for you than in v0.2.7, go back to it (the [release notes](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.8) say how) and please tell us.
+If something in v0.2.9 is worse for you than in v0.2.8, go back to it (the [release notes](https://github.com/NexRushVr/echo-portals/releases/tag/v0.2.9) say how) and please tell us.
 
 Get it from GitHub or VCC/ALCOM. BOOTH and Jinxxy are updated after GitHub, so check the version shown there. Not sure if you need it? The [README table](README.md#which-version-should-i-use) shows which setups were broken in v0.2.4.
 
@@ -59,11 +57,11 @@ For the size fix, the cut was compared with the ring point by point on you and o
 
 In these tests the parts on the copy were within 0.01 mm of where they are on you. We also rebuilt two other avatars without such parts, one on Poiyomi and one on lilToon, and they came out as before.
 
-## What v0.2.9-beta.1 changes, and where it was tested
+## What v0.2.9 changes, and where it was tested
 
 | Change | Tested in Unity | Tested in VRChat |
 |---|---|---|
-| SPS 3: an avatar with a plug in a Poiyomi body mesh builds again. Your plug bends, the one on the portal copy stays straight | yes, with VRCFury 1.1563.0 | not yet |
+| SPS 3: an avatar with a plug in a Poiyomi body mesh builds again | yes, with VRCFury 1.1563.0 | not yet |
 | Plain toy meshes, and toys that hang only on bones below the plug's object, go through the portal with their plug. Before, the toy stayed on you | yes, with VRCFury 1.1437.0 and 1.1563.0 | not yet |
 | Two sockets with the same name each have their own switch. Before, the wrong one could go through | yes, both versions | not yet |
 | Two sockets on one object: both go through. Before, the second was left out | yes, both versions | not yet |
@@ -72,8 +70,15 @@ In these tests the parts on the copy were within 0.01 mm of where they are on yo
 | A plug right next to the hips in the skeleton no longer takes every socket with it | yes, both versions | not yet |
 | A plug on an object outside the skeleton comes out at the right place. Before, it could be about 1 m off | yes | not yet |
 | The portal copy has the right size when the avatar's *Armature* object has a scale other than 1. The scale has to be the same on all axes and not animated. Before, the whole copy was too small or too big | yes | not yet |
+| SPS 3: once you're through, the plug at the first orange exit bends toward sockets there and yours rests | yes, with VRCFury 1.1563.0 on Poiyomi and lilToon | not yet |
+| An outfit with both a Modular Avatar Mesh Cutter and a Bone Proxy no longer stretches on the copy. Before, it was up to 2 m off | yes, on Poiyomi and lilToon with Modular Avatar 1.20.1 | not yet |
+| Modular Avatar Scale Adjuster: the copy follows it, except on a mesh that Mesh Cutter cut and that already looked right. Before, it could be 6.6 cm off | yes, with Modular Avatar 1.20.1 | not yet |
+| When Echo stops an upload, a window says why and what to do | yes | not needed, Unity only |
+| The build warns when it finds a part of the copy that would stretch, and names it | yes, 80 test cases without a false alarm | not needed, Unity only |
 
-Our test avatars without these setups came out the same as with v0.2.8: without SPS and with a separate SPS 2 toy on Poiyomi, with menu clothes on Poiyomi, and without SPS on lilToon.
+Our test avatars without these setups came out the same as before: 27 outfit setups, and on Poiyomi one avatar without SPS, one with menu clothes, one with an SPS 2 toy and one with an SPS 2 plug in the body mesh.
+
+One thing the tests still show: on a Poiyomi outfit with a Mesh Cutter whose original root bone Modular Avatar removes, Poiyomi effects that use the mesh's own space (such as some dissolves and gradients) can sit differently on that outfit. The build log names it. This isn't new.
 
 ## Good to know
 
@@ -83,10 +88,10 @@ Our test avatars without these setups came out the same as with v0.2.8: without 
 - **Rigid parts don't go through the portal in v0.2.7 and older.** Rigid parts such as glasses and horns (a plain Mesh Renderer) stay whole on you and are missing from the copy. From v0.2.8 on you can [tick them in the Planner](README.md#rigid-parts).
 - **Skinned parts without bones disappear from you in v0.2.7 and older once Echo is installed,** even with the portal off. This is rare; we saw it on a prop's magazine. From v0.2.8 on they stay on you after a new build, with rare exceptions that the build log names. If you go back to v0.2.7 on an avatar you installed with v0.2.7 or older, they disappear again.
 - **Some parts that aren't attached to your avatar's main skeleton,** such as some helmets, can show up at the ring instead of on the copy in v0.2.7 and older. From v0.2.8 on they follow on the copy.
-- **SPS 3 isn't supported in v0.2.8 and older.** VRCFury 1.1543 and newer use SPS 3. There, the build stops when an SPS plug is part of a Poiyomi body mesh, and a plug on the portal copy stays straight. v0.2.9-beta.1 builds these avatars; the copy's plug still stays straight. Or use VRCFury 1.1437.0 (SPS 2): try it in a copy of your project.
-- **Echo Easy on the same avatar:** with [Echo Easy 0.2.5-beta.5](https://github.com/NexRushVr/echo-easy/releases/tag/v0.2.5-beta.5) or newer you can add the clones and Echo Portals in any order. With older versions, including the stable 0.2.4, add the clones first, then install Echo Portals. The other way round, each clone shows a second body while the portal is on. Still open: if the clones were there first and you swap with one while a portal is on, the portal copy of that clone stays visible. Tested in Unity with Echo Portals v0.2.8, not with v0.2.9-beta.1 yet.
-- **v0.2.7 stops the upload with Echo Easy loop clones that can swap places with you** ("a non-Echo layer comes after the swap body layer"). Fixed in v0.2.8. If the avatar also has SPS, the build usually stops with the same message in v0.2.8 too, as it did in v0.2.6: remove Echo Portals from the avatar, untick "can swap" for the clones in Tools > Echo Easy, press Update clones, then install Echo Portals again. That is the workaround for Echo Easy 0.2.4. [Echo Easy 0.2.5-beta.5](https://github.com/NexRushVr/echo-easy/releases/tag/v0.2.5-beta.5) fixes it.
-- **"No fragment program found":** we can reproduce this error with SPS 3 (see above) and an SPS plug in a Poiyomi body mesh. If that's your avatar, try v0.2.9-beta.1. Your avatar has no SPS plug, or it still stops? Please send us `Logs/EchoPortals/last-build.txt`, with private names and folder paths taken out.
+- **SPS 3 isn't supported in v0.2.8 and older.** VRCFury 1.1543 and newer use SPS 3. There, the build stops when an SPS plug is part of a Poiyomi body mesh, and a plug on the portal copy stays straight. v0.2.9 builds these avatars, and the plug bends at the first orange exit too. Or use VRCFury 1.1437.0 (SPS 2): try it in a copy of your project.
+- **Echo Easy on the same avatar:** with [Echo Easy 0.2.5](https://github.com/NexRushVr/echo-easy/releases/tag/v0.2.5) or newer you can add the clones and Echo Portals in any order. With 0.2.4 and older, add the clones first, then install Echo Portals. The other way round, each clone shows a second body while the portal is on. Still open: if the clones were there first and you swap with one while a portal is on, the portal copy of that clone stays visible. Tested in Unity with Echo Portals v0.2.8 and v0.2.9 on VRCFury 1.1437.0 (SPS 2), not yet with SPS 3.
+- **v0.2.7 stops the upload with Echo Easy loop clones that can swap places with you** ("a non-Echo layer comes after the swap body layer"). Fixed in v0.2.8. If the avatar also has SPS, the build usually stops with the same message in v0.2.8 too, as it did in v0.2.6: remove Echo Portals from the avatar, untick "can swap" for the clones in Tools > Echo Easy, press Update clones, then install Echo Portals again. That is the workaround for Echo Easy 0.2.4. [Echo Easy 0.2.5](https://github.com/NexRushVr/echo-easy/releases/tag/v0.2.5) fixes it.
+- **"No fragment program found":** we can reproduce this error with SPS 3 (see above) and an SPS plug in a Poiyomi body mesh. If that's your avatar, update to v0.2.9. Your avatar has no SPS plug, or it still stops? Please send us `Logs/EchoPortals/last-build.txt`, with private names and folder paths taken out.
 - **Some Modular Avatar outfits need one Remove + Install:** outfits whose bones were moved or scaled to fit, or whose extra bones share a name with one of your avatar's bones. A plain rebuild isn't enough for these. Back up first and follow the steps under [Remove + Install](README.md#which-version-should-i-use): Remove restores the recorded renderer settings and material and controller assignments, and a fitted outfit can add many constraints.
 - **Updated, but it still behaves like the old version?** When we updated from v0.2.6 to v0.2.7 with the `.unitypackage`, Unity kept running the old code. The official VCC may be affected too; we haven't tested that. Updating to v0.2.8 or newer fixes it. To check, build once and look at the first lines of `Logs/EchoPortals/last-build.txt`: `tool` shows the version that really ran. If it's older than the one you installed, right-click the whole Echo Portals folder in Unity's Project window, choose **Reimport** and build again.
 - **Coming from v0.2.4 or older,** the first build upgrades Echo's own copies of your Poiyomi materials, and that change stays even if the build fails. Echo backs them up first. The README explains it under [Updating from 0.2.5 or older](README.md#updating-from-025-or-older).
@@ -96,7 +101,8 @@ Our test avatars without these setups came out the same as with v0.2.8: without 
 ## What comes next
 
 - VRChat tests of the fixes above. This page is updated as they come in.
-- SPS 3: the plug on the portal copy bends toward sockets too.
+- SPS 3 plugs at extra orange exits, on the clone and with full portaling.
+- Parts that Modular Avatar cuts away on you disappear on every copy too.
 - Rigid parts together with a clone or full portaling.
 - From the README's "Coming next": the clone's face going through its blue ring cleanly, throwing portals, and lighter performance.
 
