@@ -51,6 +51,7 @@ public static class PortalFull
         }
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
+        if (PortalRootBones.Marked(rig)) wearer.RemoveAll(w => PortalBuilder.EchoPuppet(w.transform, root.transform));
 
         // InB: your hips relative to orange
         var inB = pB.Find("InB");
@@ -108,7 +109,8 @@ public static class PortalFull
         AnimationClip Gate(string name, float b) => PortalMenu.Clip(clipFolder, name, c =>
         {
             foreach (var t in new[] { twin, rev }) AnimationUtility.SetEditorCurve(c, EditorCurveBinding.FloatCurve(P(t), typeof(GameObject), "m_IsActive"), AnimationCurve.Constant(0, 1f / 60f, b));
-            foreach (var w in wearer) AnimationUtility.SetEditorCurve(c, EditorCurveBinding.FloatCurve(P(w.transform), typeof(SkinnedMeshRenderer), "material." + PortalShaderPatch.HideProp), AnimationCurve.Constant(0, 1f / 60f, b));
+            foreach (var w in wearer.Where(w => !PortalBuilder.EchoPuppet(w.transform, root.transform)))
+                AnimationUtility.SetEditorCurve(c, EditorCurveBinding.FloatCurve(P(w.transform), typeof(SkinnedMeshRenderer), "material." + PortalShaderPatch.HideProp), AnimationCurve.Constant(0, 1f / 60f, b));
         });
         var modeA = Gate("FullModeA", 0); var modeB = Gate("FullModeB", 1);
         var ctrlPath = $"{clipFolder}/FullPortal.controller";

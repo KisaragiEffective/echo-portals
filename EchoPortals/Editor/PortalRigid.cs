@@ -120,6 +120,8 @@ internal sealed class PortalRigid
         {
             var path = P(r.transform);
             var mesh = MeshOf(r);
+            // An Echo Easy clone's parts never go through, not even when an older version let you tick them.
+            if (PortalBuilder.EchoPuppet(r.transform, root)) { saved.Remove((path, mesh)); continue; }
             bool selected = saved.Remove((path, mesh));
             if (!planning && !selected) continue;
             var p = new Part { path = path, mesh = mesh, source = r, selected = selected, saved = selected };
@@ -672,13 +674,17 @@ internal sealed class PortalRigid
     {
         var data = Get(avatar);
         if (data == null || !data.parts.Any(p => p.copies.Count > 0)) return;
-        var clips = PortalBuildClips.Clips(avatar.GetComponent<VRCAvatarDescriptor>());
+        var d = avatar.GetComponent<VRCAvatarDescriptor>();
+        var clips = PortalBuildClips.Clips(d);
+        // Echo Easy's "nobody is swapped" clip has no on/off for the copies: the mirror (FreeCopies) leaves them to their toggles
+        var swap = PortalMirror.EchoEasySwap(d);
+        var free = swap && swap.defaultState ? swap.defaultState.motion as AnimationClip : null;
         foreach (var p in data.parts.Where(p => p.copies.Count > 0))
-            try { data.Check(p, clips, building); }
+            try { data.Check(p, clips, building, free); }
             catch (Exception e) { throw new Exception($"rigid part '{p.path}': {e.Message}", e); }
     }
 
-    void Check(Part p, AnimationClip[] clips, bool building)
+    void Check(Part p, AnimationClip[] clips, bool building, AnimationClip free)
     {
         void Cut(Material mat, string path, bool inverted)
         {
@@ -729,6 +735,7 @@ internal sealed class PortalRigid
                 if (b.path != p.path || !(Toggle(b) || b.type == typeof(SkinnedMeshRenderer))) continue;
                 // a shape the mesh doesn't have does nothing on you, and the mirror copies no curve for it
                 if (b.propertyName.StartsWith("blendShape.", StringComparison.Ordinal) && p.wearer.sharedMesh.GetBlendShapeIndex(b.propertyName.Substring("blendShape.".Length)) < 0) continue;
+                if (free && clip == free && b.type == typeof(SkinnedMeshRenderer) && b.propertyName == "m_Enabled") continue;
                 if (b.propertyName == Size) sized++;
                 foreach (var c in p.copies)
                 {

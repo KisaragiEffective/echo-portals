@@ -181,9 +181,10 @@ public static class PortalSwapBuild
                 if (PortalShaders.NeedsCut(wm))
                 {
                     if (Cut(wm, out var c)) { mats[i] = wm = c; changed = true; restSlots++; }
-                    // Keep the old Poiyomi exception. A blank exit can predate a switch to supported lilToon.
-                    else if (!PortalRigid.Wearer(s) && !PortalPoiyomi.BinarySps(wm) && PortalShaders.Named(wm) == PortalShaders.Poiyomi && exit1 &&
-                             i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i])) continue;
+                    // A puppet keeps its uncut extra. Only its former exit copy had a blank here.
+                    else if (!PortalRigid.Wearer(s) && !PortalPoiyomi.BinarySps(wm) && PortalShaders.Named(wm) == PortalShaders.Poiyomi &&
+                             (exit1 && i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i]) ||
+                              PortalBuilder.EchoPuppet(s.transform, root) && PortalCutGuard.AcceptedExtra(wm))) continue;
                     else { failed.Add($"'{wm.name}' on {P(s.transform)}, slot {i}, resting (a toggle that's on by default?): {Why(wm)}"); continue; }
                 }
                 foreach (var (r, wl) in copiesOf[s])

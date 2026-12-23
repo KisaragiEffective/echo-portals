@@ -33,7 +33,16 @@ public static class PortalRootBones
     }
 
     static GameObject owner;
-    static bool building;
+    static bool building, marked;
+    // Optimizers may discard the empty marker after Record.
+    static Transform buildRig;
+    internal static bool Marked(Transform rig) => rig && (rig == buildRig ? marked : rig.Find(PortalBuilder.NoCloneCopies));
+    static void ReadMarker(Transform rig)
+    {
+        buildRig = rig;
+        marked = rig.Find(PortalBuilder.NoCloneCopies);
+    }
+
     static readonly List<Body> bodies = new List<Body>();
     // wearer -> its copies in every copy container, paired once before any tool moves or renames anything
     static Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> recordedCopies;
@@ -80,6 +89,7 @@ public static class PortalRootBones
 
     internal static void RestoreWhole(GameObject avatar, Transform rig)
     {
+        ReadMarker(rig);
         recordedCopies = null; // a second play-mode build can reuse the same avatar
         PortalSwapBuild.Begin();
         PortalInstaller.RestoreWhole(avatar, rig);
@@ -94,6 +104,7 @@ public static class PortalRootBones
         var rig = root.Find(PortalBuilder.RigName);
         recordedWhole.Clear();
         if (!rig) return;
+        if (rig != buildRig) ReadMarker(rig);
         if (PortalCheck.AaoWarning(avatar) is string warning) notes.Add(warning);
         bool EditorOnly(Transform t) { for (var x = t; x && x != root; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -113,7 +124,13 @@ public static class PortalRootBones
         }
         // pair every wearer with its copies now, while names and parents are as installed (by name; RecordedCopies is null)
         var wearers = bodies.Where(b => b.frame.name == "FrameA" && !b.r.transform.IsChildOf(rig)).Select(b => b.r).ToList();
-        recordedCopies = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), wearers, root);
+        var containers = PortalExits.Copies(rig);
+        recordedCopies = PortalBuilder.CopiesByWearer(containers, wearers, root);
+        if (!marked)
+        {
+            var retired = PortalInstaller.RetirePuppets(rig, containers, recordedCopies);
+            bodies.RemoveAll(b => retired.Contains(b.r)); // Enforce must not put the retired frames back
+        }
         foreach (var b in bodies) recordedMesh[b.r] = b.mesh;
         building = true;
         if (PortalRigid.HasSelection(rig)) PortalRigid.Capture(rig);
@@ -166,7 +183,7 @@ public static class PortalRootBones
     }
 
     // Put back what changed since Record. Returns the renderers it moved back and the ones that are gone.
-    static (List<(Body b, string was)> moved, List<Body> lost) Enforce(GameObject avatar)
+    static (List<(Body b, string was)> moved, List<Body> lost) Enforce(GameObject avatar, bool keepPuppetFrames = false)
     {
         var moved = new List<(Body, string)>(); var lost = new List<Body>();
         if (!owner || owner != avatar) return (moved, lost);
@@ -175,6 +192,9 @@ public static class PortalRootBones
         {
             if (!b.r) { lost.Add(b); continue; }   // destroyed / merged by another tool
             bool rootBone = b.r.rootBone != b.frame;
+            // Echo Easy can rebuild a recorded mesh on its own FrameA at 99450.
+            if (rootBone && keepPuppetFrames && b.r.rootBone && b.r.rootBone.name == "FrameA" && OnPuppetFrame(b.r, avatar.transform))
+                rootBone = false;
             // a cleared anchor would light the mesh at its root bone (the frame, metres away); an anchor set to another bone
             // (MA Mesh Settings, VRCFury's Anchor Override Fix) is the avatar's own lighting choice and stays
             bool probe = b.probe && !b.r.probeAnchor;
@@ -211,7 +231,7 @@ public static class PortalRootBones
 
     // the build is over (PortalLog.End: the last build callback, or an Echo step that stopped it): the recorded pairs are
     // for this build (and the play-mode check) only; edits outside a build pair copies by name again
-    public static void EndBuild() => building = false;
+    public static void EndBuild() { building = false; buildRig = null; }
 
     // right after NDMF (Modular Avatar runs there)
     public static void AfterNdmf(GameObject avatar)
@@ -275,14 +295,18 @@ public static class PortalRootBones
     }
 
     // later checks: nothing should move them any more
-    public static void Verify(GameObject avatar, string when)
+    public static void Verify(GameObject avatar, string when, bool keepPuppetFrames = false)
     {
-        var (moved, lost) = Enforce(avatar);
+        var (moved, lost) = Enforce(avatar, keepPuppetFrames);
         if (moved.Count > 0)
             Warn($"WARNING: {when}, something changed these portal renderers again; Echo put its frame back: " +
                  string.Join(", ", moved.Select(m => $"{m.b.path} ({m.was})")));
         Lost(lost, when);
     }
+
+    // Both Echo Easy's copied FrameA and our final frame live inside the mesh's own Puppet.
+    static bool OnPuppetFrame(SkinnedMeshRenderer skin, Transform root) =>
+        skin.rootBone && PortalBuilder.EchoPuppet(skin.transform, root) is Transform puppet && skin.rootBone.IsChildOf(puppet);
 
     // Renderers outside the rig that wear a cut portal material but aren't portal bodies (for the check).
     public static List<string> CutButNotBodies(GameObject avatar)
@@ -292,7 +316,7 @@ public static class PortalRootBones
         if (!rig) return new List<string>();
         return root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && !(IsFrame(s.rootBone, rig) && s.rootBone.name == "FrameA")
-                        && s.sharedMaterials.Any(m => m && PortalShaders.Cut(m) != null))
+                        && s.sharedMaterials.Any(m => m && PortalShaders.Cut(m) != null) && !OnPuppetFrame(s, root))
             .Select(s => $"{P(s.transform, root)} (root bone '{(s.rootBone ? s.rootBone.name : "none")}')").ToList();
     }
 }

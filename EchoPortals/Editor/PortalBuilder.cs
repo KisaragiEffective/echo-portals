@@ -61,6 +61,26 @@ public static class PortalBuilder
         skins.GroupBy(s => AnimationUtility.CalculateTransformPath(s.transform, root))
             .Where(g => g.Count() == 1).ToDictionary(g => g.Key, g => g.First());
 
+    // Echo Easy 0.2.4/5, including saved settings up to 10 and the swap-in live body.
+    // Only the Puppet subtree belongs to the clone. An Echo-named outfit is still yours.
+    internal static Transform EchoPuppet(Transform t, Transform root)
+    {
+        for (; t && t != root; t = t.parent)
+        {
+            if (t.name != "Puppet") continue;
+            var holder = t.parent;
+            var anchor = holder ? holder.parent : null;
+            if (!anchor || !anchor.parent || !(anchor.parent == root ||
+                anchor.parent.parent == root && anchor.parent.name == "OCEchoRig")) continue;
+            if (System.Text.RegularExpressions.Regex.IsMatch(anchor.name, @"\AEcho(0[1-9]|10|Live)_Anchor\z")
+                && holder.name == anchor.name.Replace("_Anchor", "_PuppetAnchor")
+                && anchor.GetComponent<VRCParentConstraint>()) return t;
+        }
+        return null;
+    }
+
+    internal const string NoCloneCopies = "NoCloneCopies";
+
     internal static List<SkinnedMeshRenderer> Wearers(Transform root, Transform rig) =>
         root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
             .Where(s => !s.transform.IsChildOf(rig) && s.rootBone && s.rootBone.name == "FrameA" && s.rootBone.IsChildOf(rig)).ToList();
@@ -106,7 +126,11 @@ public static class PortalBuilder
         var order = new Dictionary<SkinnedMeshRenderer, int>();
         foreach (var s in root.GetComponentsInChildren<SkinnedMeshRenderer>(true)) order[s] = order.Count;
         var list = wearers.Where(w => w).Distinct().OrderBy(w => order.TryGetValue(w, out var i) ? i : int.MaxValue).ToList();
+        // Before Record, legacy rigs must pair in the original hierarchy order, clones included.
+        // After Record their copies are retired. Never let them claim a second copy via fallback.
         var recorded = PortalRootBones.RecordedCopies(root);
+        if (recorded != null || PortalRootBones.Marked(root.Find(RigName)))
+            list.RemoveAll(w => EchoPuppet(w.transform, root));
         if (recorded != null)
             foreach (var w in list)
             {
@@ -212,6 +236,7 @@ public static class PortalBuilder
         Material PortalMat(Material m) => PortalMatCopy(m, matFolder, copies);
 
         var skins = CandidateSkins(root).OrderBy(Whole).ToList();
+        bool marked = root.GetComponentsInChildren<Transform>(true).Any(t => t.name == "Puppet" && EchoPuppet(t, root.transform));
         bool onlyBoneless = false;
         var portalSkins = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         var names = new HashSet<string>();
@@ -231,9 +256,11 @@ public static class PortalBuilder
             ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(PortalMat).ToArray();
             if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); continue; }
-            var copyName = NewCopyName(s, root.transform, names);
-            if (copyName == null) { report.AppendLine($"skip {AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin at the same place is already called '{s.name}' (rename one of them)"); continue; }
-            if (copyName != s.name) report.AppendLine($"{AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin is already called '{s.name}', so its copy is '{copyName}'");
+            // Prepare the original skin as usual. Only copies consume names.
+            bool puppet = marked && EchoPuppet(s.transform, root.transform);
+            var copyName = puppet ? null : NewCopyName(s, root.transform, names);
+            if (!puppet && copyName == null) { report.AppendLine($"skip {AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin at the same place is already called '{s.name}' (rename one of them)"); continue; }
+            if (!puppet && copyName != s.name) report.AppendLine($"{AnimationUtility.CalculateTransformPath(s.transform, root.transform)}: another skin is already called '{s.name}', so its copy is '{copyName}'");
             var odd = s.sharedMaterials.Where(m => m && !copies[m]).ToArray();
             if (odd.Length > 0) report.AppendLine($"{s.name}: {odd.Length} slot(s) stay uncut on the wearer and hidden on the copy: " + string.Join(", ", odd.Select(m => m.name)));
             AlignSdf(s, mats, root.transform, sdf, report);
@@ -258,6 +285,7 @@ public static class PortalBuilder
 
         // rig
         var rig = Child(root.transform, RigName);
+        if (marked) Child(rig, NoCloneCopies);
         var portalA = Portal(rig, "PortalA", rightHand);
         var portalB = Portal(rig, "PortalB", leftHand);
         var frameA = Child(portalA, "FrameA"); frameA.localPosition = new Vector3(0, 0, -D);
@@ -268,7 +296,7 @@ public static class PortalBuilder
 
         // copied bones: only what the copied skins use, plus their parents up to the hips
         var needed = new HashSet<Transform>();
-        foreach (var (s, _, _) in portalSkins)
+        foreach (var (s, _, _) in portalSkins.Where(p => p.copyName != null))
             foreach (var b in s.bones.Where(b => b))
                 for (var t = b; t && t != hips.parent; t = t.parent) { if (!t.IsChildOf(hips)) break; needed.Add(t); }
         needed.Add(hips);
@@ -292,6 +320,8 @@ public static class PortalBuilder
         int extraBones = 0;
         foreach (var (s, mats, copyName) in portalSkins)
         {
+            void Prepare() => Setup(s, mats.Select((m, i) => m ? m : s.sharedMaterials[i]).ToArray(), frameA, hips);
+            if (copyName == null) { Prepare(); continue; }
             var cgo = Child(copyRoot, copyName).gameObject;
             // resting state = the wearer's: own GameObject switch -> copy GameObject; renderer AND parents -> copy renderer
             // (the mirror maps own toggles / parent toggles onto those same two properties)
@@ -303,7 +333,7 @@ public static class PortalBuilder
             c.bones = s.bones.Select(b => { if (!b) return flip; int made = 0; var x = CopyBone(b, root.transform, hips, map[hips], map, ref made); extraBones += made; return x ? x : flip; }).ToArray();   // separate armatures too
             for (int i = 0; i < s.sharedMesh.blendShapeCount; i++) c.SetBlendShapeWeight(i, s.GetBlendShapeWeight(i));
             Setup(c, mats.Select((m, i) => m ? CopyVariant(m) : Nothing()).ToArray(), frameB, map[hips]);
-            Setup(s, mats.Select((m, i) => m ? m : s.sharedMaterials[i]).ToArray(), frameA, hips);
+            Prepare();
         }
         if (extraBones > 0) report.AppendLine($"bones of separate armatures copied: {extraBones}");
         report.AppendLine($"portal skins {portalSkins.Count}: " + string.Join(", ", portalSkins.Select(p => p.skin.name + (p.skin.gameObject.activeInHierarchy && p.skin.enabled ? "" : " (off)"))));
@@ -481,6 +511,7 @@ public static class PortalBuilder
         EnsureFolder(matFolder);
         var copies = new Dictionary<Material, Material>();
         bool EditorOnly(Transform t) { for (var x = t; x; x = x.parent) if (x.CompareTag("EditorOnly")) return true; return false; }
+        bool marked = PortalRootBones.Marked(rig);
         var taken = new HashSet<string>(copyRoot.Cast<Transform>().Select(t => t.name));
         var add = new List<(SkinnedMeshRenderer skin, Material[] mats, string copyName)>();
         var sdf = new Dictionary<Material, Quaternion>();
@@ -491,12 +522,13 @@ public static class PortalBuilder
             if (names != null && !names.Contains(s.name) && !names.Contains(path)) continue;
             if (IsSpsPlug(s.transform, root.transform)) { report.AppendLine($"skip {s.name}: SPS toy (the build sends it through the portal together with its plug)"); continue; }
             // an existing copy keeps its name; a second skin with a taken name gets a qualified copy name
-            var copyName = NewCopyName(s, root.transform, taken);
-            if (copyName == null) { report.AppendLine($"skip {path}: a copy for that name and place already exists"); continue; }
+            bool puppet = marked && EchoPuppet(s.transform, root.transform);
+            var copyName = puppet ? null : NewCopyName(s, root.transform, taken);
+            if (!puppet && copyName == null) { report.AppendLine($"skip {path}: a copy for that name and place already exists"); continue; }
             ReportUnsupported(report, s);
             var mats = s.sharedMaterials.Select(m => PortalMatCopy(m, matFolder, copies)).ToArray();
-            if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); taken.Remove(copyName); continue; }
-            if (copyName != s.name) report.AppendLine($"{path}: another skin is already called '{s.name}', so its copy is '{copyName}'");
+            if (!mats.Any(m => m)) { report.AppendLine($"skip {s.name}: no slot can be cut"); if (!puppet) taken.Remove(copyName); continue; }
+            if (!puppet && copyName != s.name) report.AppendLine($"{path}: another skin is already called '{s.name}', so its copy is '{copyName}'");
             AlignSdf(s, mats, root.transform, sdf, report);
             add.Add((s, mats, copyName));
         }
@@ -507,7 +539,7 @@ public static class PortalBuilder
             var flip = exit.Find("Flip"); var frameB = Frame(exit); var exitCopies = exit.Find("Copy");
             var hipsCopy = flip.Find(hips.name);
             var bmap = new Dictionary<Transform, Transform>();
-            foreach (var (s, mats, copyName) in add)
+            foreach (var (s, mats, copyName) in add.Where(p => p.copyName != null))
             {
                 var bones = s.bones.Select(b => { if (!b) return flip; var x = CopyBone(b, root.transform, hips, hipsCopy, bmap, ref newBones); if (!x) unanchored.Add(s.name); return x ? x : flip; }).ToArray();
                 var cgo = Child(exitCopies, copyName).gameObject;

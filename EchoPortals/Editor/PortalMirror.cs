@@ -28,6 +28,12 @@ public static partial class PortalMirror
         var clips = PortalBuildClips.Clips(d);
         var privateCurve = PortalShaders.PrivateCurves(clips);
         var map = PortalBuildClips.MapFor(avatar);
+        // Every Outfit (99650) also mirrors Full's hide switch. A puppet wears
+        // the cut shader too, but has no orange twin to take over when hidden.
+        var puppetPaths = PortalFull.Installed(rig)
+            ? new HashSet<string>(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => PortalBuilder.EchoPuppet(s.transform, root))
+                .Select(s => AnimationUtility.CalculateTransformPath(s.transform, root)))
+            : null;
         var moved = new Dictionary<string, string>();
         // Echo Easy's swap layer (above all toggles) switches every renderer: on while nobody is swapped (unless a toggle drove it
         // when that layer was made), off while swapped, and back. It took the copies along, but they only get their toggles
@@ -57,6 +63,11 @@ public static partial class PortalMirror
             }
             foreach (var b in AnimationUtility.GetCurveBindings(clip))
             {
+                if (puppetPaths != null && b.propertyName == "material." + PortalShaderPatch.HideProp && puppetPaths.Contains(b.path))
+                {
+                    AnimationUtility.SetEditorCurve(PortalBuildClips.Writable(clip, map), b, null);
+                    continue;
+                }
                 if (byPath.TryGetValue(b.path, out var s))
                 {
                     if (PortalSps.BendGate(clip, b)) continue;

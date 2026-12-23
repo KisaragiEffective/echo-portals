@@ -42,6 +42,8 @@ public static class PortalCheck
         if (aao != null && !notes.Contains(aao)) sb.AppendLine(aao);
         var copyRoot = rig.Find("PortalB/Copy");
         var installed = PortalBuilder.Wearers(root, rig);
+        bool marked = PortalRootBones.Marked(rig);
+        if (marked) installed.RemoveAll(w => PortalBuilder.EchoPuppet(w.transform, root));
         var wearer = PortalBuilder.ByPath(root, installed);
         // copies are paired by name (PortalBuilder.CopyPairs: a qualified "Back (Hair B)" next to a plain "Back")
         var exit1 = PortalBuilder.CopyPairs(copyRoot, installed, root);
@@ -190,7 +192,7 @@ public static class PortalCheck
         bool Sps(Transform t) { if (sps == null) return false; for (var x = t; x && x != root; x = x.parent) if (x.GetComponent(sps)) return true; var scope = t.parent && t.parent != root ? t.parent : t; return scope.GetComponentsInChildren(sps, true).Length > 0; }
         var whole = PortalBuilder.WholeParts(avatar, rig);
         var outside = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
-            .Where(s => !s.transform.IsChildOf(rig) && !installed.Contains(s) && s.sharedMesh && !whole.Contains(s) && !Sps(s.transform)
+            .Where(s => !s.transform.IsChildOf(rig) && !installed.Contains(s) && (!marked || !PortalBuilder.EchoPuppet(s.transform, root)) && s.sharedMesh && !whole.Contains(s) && !Sps(s.transform)
                         && s.sharedMaterials.Any(m => PortalShaders.Named(m) != null)
                         && CanShow(s.transform) && (s.enabled || toggled.Contains(AnimationUtility.CalculateTransformPath(s.transform, root))))
             .Select(s => s.name).ToList();

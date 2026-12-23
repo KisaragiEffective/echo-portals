@@ -20,19 +20,29 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
     {
         var rig = avatar.transform.Find(PortalBuilder.RigName);
         if (!rig) return true;
-        try { PortalRootBones.Verify(avatar, "during Echo's build steps"); }
+        try { PortalRootBones.Verify(avatar, "during Echo's build steps", keepPuppetFrames: true); }
         catch (System.Exception e) { Debug.LogWarning("[Portal] WARNING: couldn't check the portal renderers: " + e.Message); }
         AnimationClip resting = null;   // before Follow, which puts the portal-off follow in this clip too
         try { var said = Rest(avatar, rig, out resting); if (said.Contains("WARNING")) Debug.LogWarning(said); else Debug.Log(said); }
         catch (Exception e) { Debug.LogWarning($"[Portal] WARNING: couldn't check the write defaults{(resting ? "" : ", nothing changed")}. If Echo's toggles stay on after you switch them off: {FixDefaults} ({e})"); }
         try { PortalRigid.Rest(avatar, resting); }
         catch (Exception e) { PortalLog.Failed("rigid Size defaults", e); return false; }
-        try { Debug.Log(Follow(avatar, rig, resting)); }
+        Quaternion followTurn;
+        try { Debug.Log(Follow(avatar, rig, resting, out followTurn)); }
         catch (Exception e) { PortalLog.Failed("portal-off follow", e); return false; }   // never upload a portal that hides you from others
         var bodies = new List<string>();
         foreach (var r in avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true))
         {
-            if (!r.rootBone || (r.rootBone.name != "FrameA" && r.rootBone.name != "FrameB") || !r.rootBone.IsChildOf(rig)) continue;
+            bool onRig = r.rootBone && (r.rootBone.name == "FrameA" || r.rootBone.name == "FrameB") && r.rootBone.IsChildOf(rig);
+            var puppet = PortalBuilder.EchoPuppet(r.transform, avatar.transform);
+            if (puppet && (onRig || r.sharedMaterials.Any(m => PortalShaders.Cut(m) != null)))
+            {
+                PuppetFrame(r, puppet, followTurn);
+                if (onRig || PortalRootBones.RecordedCopies(avatar.transform)?.ContainsKey(r) == true)
+                    bodies.Add(AnimationUtility.CalculateTransformPath(r.transform, avatar.transform));
+                continue;
+            }
+            if (!onRig) continue;
             r.updateWhenOffscreen = true;
             r.localBounds = PortalBuilder.Bounds();
             bodies.Add(AnimationUtility.CalculateTransformPath(r.transform, avatar.transform));
@@ -81,6 +91,23 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
             return false;
         }
         return true;
+    }
+
+    // After Echo Easy rebuilds outfits, the UV4 bake and the shader patch. Keep the
+    // puppet origin 100 local units behind the cut, even if FrameA was parked elsewhere.
+    static void PuppetFrame(SkinnedMeshRenderer skin, Transform puppet, Quaternion followTurn)
+    {
+        // The clone wears your materials: their face shadows (SDF) are made for the turn your own frame has while the portal is off.
+        // A frame Echo Easy copied into the Puppet can have the ring's turn instead.
+        int i = puppet.childCount;
+        while (puppet.Find("EchoPortalFrame" + i)) i++;
+        var frame = new GameObject("EchoPortalFrame" + i).transform;
+        frame.SetParent(puppet, false);
+        var center = new Vector3(0, 0, -100);
+        frame.SetLocalPositionAndRotation(followTurn * -center, followTurn);
+        skin.rootBone = frame;
+        skin.updateWhenOffscreen = true;
+        skin.localBounds = new Bounds(center, Vector3.one * 100);
     }
 
     // Echo's toggles only have an on clip. Write defaults bring the values back, or with write defaults off VRCFury's
@@ -270,7 +297,10 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
     // didn't cut you.
     public static readonly Quaternion OffTurn = Quaternion.Euler(0, 1, 0);
 
-    public static string Follow(GameObject avatar, Transform rig, AnimationClip resting = null)
+    public static string Follow(GameObject avatar, Transform rig, AnimationClip resting = null) =>
+        Follow(avatar, rig, resting, out _);
+
+    static string Follow(GameObject avatar, Transform rig, AnimationClip resting, out Quaternion followTurn)
     {
         var root = avatar.transform;
         var pA = rig.Find("PortalA");
@@ -294,6 +324,7 @@ public sealed class PortalBuildBounds : IVRCSDKPreprocessAvatarCallback
         point.SetParent(head, false);
         point.SetLocalPositionAndRotation(follow.Sources[0].ParentPositionOffset, Quaternion.Euler(follow.Sources[0].ParentRotationOffset));
         point.localScale = Vector3.one;
+        followTurn = Quaternion.Inverse(root.rotation) * point.rotation;
         follow.Sources[0] = new VRC.Dynamics.VRCConstraintSource(point, 1f, Vector3.zero, Vector3.zero);
         // a PhysBone chain that holds the head must not move it
         foreach (var pb in avatar.GetComponentsInChildren<VRC.Dynamics.VRCPhysBoneBase>(true))

@@ -72,6 +72,7 @@ public class PortalPlanner : EditorWindow
         n.full = PortalFull.Installed(n.rig);
         n.bodyCopies = PortalExits.BodyCopies(n.rig);
         var wearer = root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => !s.transform.IsChildOf(n.rig) && s.rootBone && s.rootBone.name == "FrameA").ToList();
+        if (PortalRootBones.Marked(n.rig)) wearer.RemoveAll(w => PortalBuilder.EchoPuppet(w.transform, root.transform));
         n.portalSkins = wearer.Count; n.portalSlots = wearer.Sum(s => s.sharedMaterials.Length); n.portalTris = wearer.Sum(s => Tris(s.sharedMesh));
         var flip = n.rig.Find("PortalB/Flip");
         n.perCopyConstraints = flip ? flip.GetComponentsInChildren<VRC.Dynamics.VRCConstraintBase>(true).Length : 0;

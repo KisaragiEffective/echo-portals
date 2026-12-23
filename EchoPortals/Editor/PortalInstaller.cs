@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEngine;
 using VRC.SDK3.Avatars.Components;
@@ -216,24 +217,37 @@ public static class PortalInstaller
         return on ? System.IO.Path.GetDirectoryName(System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(on))) + "/install-record.json" : file;
     }
 
-    static Dictionary<SkinnedMeshRenderer, SkinRecord> WholeRecords(GameObject avatar, Transform rig,
-        out List<(Transform container, SkinnedMeshRenderer wearer, SkinnedMeshRenderer copy)> retire)
+    static List<SkinRecord> SkinRecords(GameObject avatar)
     {
-        retire = new();
-        var rows = new Dictionary<SkinnedMeshRenderer, SkinRecord>();
-        var root = avatar.transform;
-        var wearers = PortalBuilder.Wearers(root, rig);
-        var whole = wearers.Where(PortalBuilder.Whole).ToList();
-        var containers = PortalExits.Copies(rig);
-        bool Orphan(SkinnedMeshRenderer c) => PortalBuilder.Whole(c) && !wearers.Any(w => w.sharedMesh == c.sharedMesh);
-        if (whole.Count == 0 && !containers.Any(t => t.GetComponentsInChildren<SkinnedMeshRenderer>(true).Any(Orphan))) return rows;
         var records = new List<SkinRecord>();
         try
         {
             var file = RecordFile(avatar);
             if (System.IO.File.Exists(file)) records = JsonUtility.FromJson<InstallRecord>(System.IO.File.ReadAllText(file)).skins ?? records;
         }
-        catch (Exception) { } // Missing or unreadable record: use the renderer transform.
+        catch (Exception) { }
+        return records;
+    }
+
+    static List<SkinnedMeshRenderer> WholeCandidates(Transform root, Transform rig)
+    {
+        var wearers = PortalBuilder.Wearers(root, rig);
+        if (PortalRootBones.Marked(rig)) wearers.RemoveAll(w => PortalBuilder.EchoPuppet(w.transform, root));
+        return wearers;
+    }
+
+    static Dictionary<SkinnedMeshRenderer, SkinRecord> WholeRecords(GameObject avatar, Transform rig,
+        out List<(Transform container, SkinnedMeshRenderer wearer, SkinnedMeshRenderer copy)> retire)
+    {
+        retire = new();
+        var rows = new Dictionary<SkinnedMeshRenderer, SkinRecord>();
+        var root = avatar.transform;
+        var wearers = WholeCandidates(root, rig);
+        var whole = wearers.Where(PortalBuilder.Whole).ToList();
+        var containers = PortalExits.Copies(rig);
+        bool Orphan(SkinnedMeshRenderer c) => PortalBuilder.Whole(c) && !wearers.Any(w => w.sharedMesh == c.sharedMesh);
+        if (whole.Count == 0 && !containers.Any(t => t.GetComponentsInChildren<SkinnedMeshRenderer>(true).Any(Orphan))) return rows;
+        var records = SkinRecords(avatar);
         var copies = retire;
         foreach (var container in containers)
         {
@@ -284,13 +298,119 @@ public static class PortalInstaller
         return preview;
     }
 
+    static void Retire(Transform container, List<SkinnedMeshRenderer> hide)
+    {
+        if (hide.Count == 0) return;
+        foreach (var c in hide)
+        {
+            c.gameObject.SetActive(false); c.forceRenderingOff = true;
+            c.sharedMesh = null; c.rootBone = null; c.sharedMaterials = Array.Empty<Material>();
+        }
+        try { PortalGuides.Unlink(container, hide, false); }
+        catch (Exception e) { Debug.LogWarning("[Portal] Could not clear old face links: " + e.Message); }
+    }
+
+    const string Anchor = @"(?:OCEchoRig{0})?(Echo(?:0[1-9]|10|Live))_Anchor{0}\1_PuppetAnchor";
+    static readonly Regex PuppetRow = new Regex(@"\A" + string.Format(Anchor, "/") + @"/Puppet(?:/|\z)");
+    static readonly Regex PuppetName = new Regex(@" \(" + string.Format(Anchor, " - ") + @" - Puppet(?: - .*)?\)\z");
+    static readonly Regex PuppetRoot = new Regex(@"\APuppet \(" + string.Format(Anchor, " - ") + @"\)\z");
+
+    // Pair first, exactly as on older rigs. Only look at names for leftover copies.
+    internal static HashSet<SkinnedMeshRenderer> RetirePuppets(Transform rig, List<Transform> containers,
+        Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> pairs)
+    {
+        var root = rig.parent;
+        var paired = new HashSet<SkinnedMeshRenderer>(pairs.Values.SelectMany(cs => cs));
+        var retired = new HashSet<SkinnedMeshRenderer>();
+        var clones = pairs.Keys.Where(w => PortalBuilder.EchoPuppet(w.transform, root)).ToList();
+        var wearers = pairs.Keys.Except(clones).ToList();
+        foreach (var w in clones)
+        {
+            retired.UnionWith(pairs[w]);
+            pairs[w].Clear();
+        }
+        var uncertain = new HashSet<string>();
+        List<SkinRecord> rows = null;
+        foreach (var container in containers)
+        {
+            var copies = container.Cast<Transform>().Select(PortalBuilder.CopySkin).Where(c => c).ToList();
+            // A missing marker can let a puppet claim the wearer's only plain copy.
+            // Fill a gap in this container only, leaving every existing wearer pair intact.
+            foreach (var c in copies.Where(c => retired.Contains(c) && c.sharedMesh))
+            {
+                var wearer = wearers.FirstOrDefault(w => w.name == c.name && w.sharedMesh == c.sharedMesh &&
+                    !pairs[w].Any(other => other.transform.IsChildOf(container)));
+                if (!wearer) continue;
+                pairs[wearer].Add(c);
+                retired.Remove(c);
+            }
+            foreach (var c in copies.Where(c => !paired.Contains(c)))
+            {
+                rows ??= SkinRecords(root.gameObject);
+                if (OrphanPuppet(c, copies, root, rig, rows, clones, uncertain)) retired.Add(c);
+            }
+            Retire(container, copies.Where(retired.Contains).ToList());
+        }
+        if (retired.Count > 0) Debug.Log($"[Portal] Ignored {retired.Count} old copies of Echo Easy puppets on this build.");
+        foreach (var name in uncertain)
+            Debug.LogWarning($"[Portal] Kept '{name}' because its original owner is unclear. Remove Echo Portals, then install it again.");
+        return retired;
+    }
+
+    static bool OrphanPuppet(SkinnedMeshRenderer copy, List<SkinnedMeshRenderer> copies, Transform root, Transform rig,
+        List<SkinRecord> rows, List<SkinnedMeshRenderer> clones, HashSet<string> uncertain)
+    {
+        var name = copy.name;
+        bool qualified = PuppetName.IsMatch(name) || PuppetRoot.IsMatch(name);
+        bool Clone(SkinRecord r) => PuppetRow.IsMatch(r.path);
+        string Leaf(SkinRecord r) => r.path.Substring(r.path.LastIndexOf('/') + 1);
+        var group = rows.Where(r => r?.path != null && r.mats?.Length != 0 && Leaf(r) == name).ToList();
+        if (!qualified && !group.Any(Clone) && !(rows.Count == 0 && clones.Any(w => w.name == name))) return false;
+
+        // Protect literal names and real paths that flatten to the same string.
+        var real = root.GetComponentsInChildren<SkinnedMeshRenderer>(true)
+            .Where(s => !s.transform.IsChildOf(rig) && !PortalBuilder.EchoPuppet(s.transform, root)).ToList();
+        bool collision = real.Any(s => PortalBuilder.QualifiedName(s.transform, root) == name) ||
+            rows.Any(r => r?.path != null && !Clone(r) && CopyName(r.path, name) && !group.Contains(r));
+        if (qualified) return !collision && !real.Any(s => s.name == name) && !group.Any(r => !Clone(r));
+
+        // The record includes skipped skins. A lone row cannot prove the copy
+        // predates AddBodies. Require a later qualification and account for every
+        // possible wearer of the plain name, without changing any recorded pair.
+        string Qualified(SkinRecord r) => name + " (" + (r.path.Contains("/") ?
+            r.path.Substring(0, r.path.LastIndexOf('/')).Replace("/", " - ") : "root") + ")";
+        var names = copies.Select(c => c.name).ToList();
+        if (group.Any(Clone) && group.Where(Clone).All(r => names.Contains(Qualified(r)))) return false;
+        bool Proven()
+        {
+            if (collision || rows.Any(r => r?.path == null || r.mats == null) || group.Count < 2 ||
+                !Clone(group[0]) || names.Contains(Qualified(group[0])) || names.Count(n => n == name) != 1 ||
+                group.Select(Qualified).Distinct().Count() != group.Count) return false;
+            var owners = real.Where(s => s.name == name).Select(s => PortalBuilder.QualifiedName(s.transform, root)).ToList();
+            int index = names.IndexOf(name), first = index;
+            foreach (var row in group.Skip(1))
+            {
+                var q = Qualified(row);
+                int next = names.IndexOf(q);
+                if (next < 0 && Clone(row)) continue;
+                if (next <= index || names.Count(n => n == q) != 1 || rows.Any(r => Leaf(r) == q) || real.Any(s => s.name == q)) return false;
+                if (!Clone(row)) owners.Remove(q);
+                index = next;
+            }
+            return index > first && owners.Count == 0;
+        }
+        if (Proven()) return true;
+        uncertain.Add(name);
+        return false;
+    }
+
     internal static void RestoreWhole(GameObject avatar, Transform rig)
     {
         var root = avatar.transform;
         var rows = WholeRecords(avatar, rig, out var retire);
         var whole = new List<SkinnedMeshRenderer>();
         var candidates = rows.Keys.ToList();
-        if (rows.Count > 0 && rows.Count == PortalBuilder.Wearers(root, rig).Count)
+        if (rows.Count > 0 && rows.Count == WholeCandidates(root, rig).Count)
         {
             var selected = new HashSet<Renderer>(PortalRigid.Selected(rig));
             var keep = candidates.Where(s => !selected.Contains(s)).ToList();
@@ -317,14 +437,7 @@ public static class PortalInstaller
         {
             var hide = entry.Where(p => p.wearer ? !kept.Contains(p.wearer) :
                 !kept.Any(s => s.sharedMesh == p.copy.sharedMesh)).Select(p => p.copy).ToList();
-            if (hide.Count == 0) continue;
-            foreach (var c in hide)
-            {
-                c.gameObject.SetActive(false); c.forceRenderingOff = true;
-                c.sharedMesh = null; c.rootBone = null; c.sharedMaterials = Array.Empty<Material>();
-            }
-            try { PortalGuides.Unlink(entry.Key, hide, false); }
-            catch (Exception e) { Debug.LogWarning("[Portal] Could not clear old face links: " + e.Message); }
+            Retire(entry.Key, hide);
         }
         if (whole.Count > 0) Debug.LogWarning("[Portal] " + PortalRigid.Help + " Left whole by default: " +
             string.Join(", ", whole.Select(s => AnimationUtility.CalculateTransformPath(s.transform, root))));
