@@ -59,7 +59,7 @@ public static class PortalBoneParents
         return Make(bone);
     }
 
-    static void Follow(Transform c, Transform w, bool local)
+    internal static void Follow(Transform c, Transform w, bool local)
     {
         var k = c.gameObject.AddComponent<VRCParentConstraint>();
         k.Sources.Add(new VRCConstraintSource(w, 1f, Vector3.zero, Vector3.zero));
@@ -82,11 +82,16 @@ public static class PortalBoneParents
         List<SkinnedMeshRenderer> bodies = null;
         HashSet<Transform> moving = null;
         var inserted = new SortedSet<string>(StringComparer.Ordinal);
+        // The copied hips follow yours in position and rotation only. If a parent of yours has a scale (an armature exported at
+        // 100, or one you resized), the copy needs it too, or the whole copy comes out in another size.
+        var hipsScale = (root.worldToLocalMatrix * hips.localToWorldMatrix).lossyScale;
+        int resized = 0;
         var unmatched = new SortedSet<string>(StringComparer.Ordinal);   // copies with loose bones whose mesh no longer matches their wearer's
         foreach (var skeleton in skeletons)
         {
             var hipsCopy = skeleton.Find(hips.name);
             if (!hipsCopy) continue;
+            if ((hipsCopy.localScale - hipsScale).magnitude > 1e-4f * hipsScale.magnitude) { hipsCopy.localScale = hipsScale; resized++; }
             var copyOf = Copies(root, rig, hips, hipsCopy);
             Transform GetCopy(Transform w) => Ensure(w, hips, copyOf, (src, _) => { made++; inserted.Add(src.name); });
             var sourceOf = copyOf.ToDictionary(kv => kv.Value, kv => kv.Key);
@@ -140,6 +145,7 @@ public static class PortalBoneParents
                 if (refit && !BindposesEqual(wm, cm)) { c.sharedMesh = wm; meshes++; }
             }
         }
+        if (resized > 0) Debug.Log($"[Portal] bone parents: your armature is scaled, {resized} copied skeleton(s) set to its size ({hipsScale.x:0.####})");
         // information only: a bone slot that was already empty on your mesh, or a bone outside the hips, is loose too
         var note = unmatched.Count == 0 ? "" : $"{string.Join(", ", unmatched)}: some of the copy's bones have no bone to follow, and another tool changed your mesh, " +
             "so Echo can't match them here. If that part is stretched or sits far off on the copy, remove Echo Portals and install it again";

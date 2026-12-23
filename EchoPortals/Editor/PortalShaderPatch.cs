@@ -336,8 +336,15 @@ public static class PortalShaderPatch
         if (string.IsNullOrEmpty(srcPath)) throw new Exception($"no source file for shader {shader.name}");
         // VRCFury from 1.1543 on (SPS 3) saves its patched shader as a binary asset: there is no source text to cut
         if (srcPath.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
-            throw new Exception($"material '{m.name}' has an SPS plug on it, and its shader <{shader.name}> comes as a compiled file ({srcPath}). VRCFury 1.1543 and newer (SPS 3) make those, and Echo Portals can't add the portal cut to them yet. " +
-                                "It works with VRCFury 1.1437.0 (SPS 2): try that in a copy of your project.");
+        {
+            try { return PatchBinarySps(m); }
+            catch (Exception e)
+            {
+                throw new Exception($"material '{m.name}' has an SPS plug on it, and its shader <{shader.name}> comes as a compiled file ({srcPath}). " +
+                    $"Echo Portals can't add the portal cut safely with SPS 3: {e.GetBaseException().Message}. " +
+                    "It works with VRCFury 1.1437.0 (SPS 2): try that in a copy of your project.", e);
+            }
+        }
         var src = System.IO.File.ReadAllText(srcPath);
         // the material swap step (90) upgrades every older cut copy it finds; one that arrives here came from a later tool
         if (PortalPoiyomi.LegacyCut(m))
@@ -355,6 +362,91 @@ public static class PortalShaderPatch
         }
         return have ? have : throw new Exception(error);
     }
+
+    // VRCFury names the compiled shader by the path and contents of the exact lock it patched, the SPS
+    // includes and the patch options. Ask its own cache key function: a name or OriginalShaderGUID alone
+    // could give us another material's baked constants, or even the unlocked shader.
+    static Shader BeforeSps(Shader binary, Type patcher, bool blends)
+    {
+        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic;
+        var hash = patcher.GetMethod("GetPatchHash", flags);
+        var sps = patcher.GetMethod("GetPathToSps", flags)?.Invoke(null, null) as string;
+        if (hash == null || hash.GetParameters().Length != 6 || string.IsNullOrEmpty(sps))
+            throw new Exception("this VRCFury version doesn't expose the SPS 3 shader cache key Echo needs");
+
+        // The lock is usually still loaded. Only fall back to searching Thry's cache if it isn't.
+        var loaded = Resources.FindObjectsOfTypeAll<Shader>().Where(s => s.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)
+            && s.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) >= 0).Select(s => AssetDatabase.GetAssetPath(s));
+        IEnumerable<string> Cached()
+        {
+            foreach (var p in AssetDatabase.GetAllAssetPaths())
+                if (p.Contains("/_LockedShaderCache/") || p.Contains("/OptimizedShaders/")) yield return p;
+        }
+        foreach (var path in loaded.Concat(Cached()).Distinct())
+        {
+            if (!path.EndsWith(".shader", StringComparison.OrdinalIgnoreCase) ||
+                System.IO.Path.GetFileName(path).StartsWith("EchoPortals ", StringComparison.Ordinal) || !System.IO.File.Exists(path)) continue;
+            // each candidate is read once per build, however many plugs and materials ask
+            if (!spsKeys.TryGetValue((path, blends), out var key))
+            {
+                try { key = hash.Invoke(null, new object[] { path, sps, false, blends, null, null }) as string; }
+                catch (Exception e) { key = null; spsUnread.Add($"{path}: {e.GetBaseException().Message}"); }   // maybe not ours: go on
+                spsKeys[(path, blends)] = key;
+            }
+            if (binary.name != "Hidden/Locked/SPSPatched/" + key) continue;
+            var locked = AssetDatabase.LoadAssetAtPath<Shader>(path);
+            if (!locked || !locked.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)
+                || locked.name.IndexOf("poiyomi", StringComparison.OrdinalIgnoreCase) < 0 || locked.FindPropertyIndex("_SPS_Bake") >= 0)
+                throw new Exception($"the matching source isn't an unpatched Poiyomi lock ({path})");
+            return locked;
+        }
+        throw new Exception("the exact pre-SPS locked .shader is missing or changed. Restore the Thry shader cache or rebuild from the original material" +
+            (spsUnread.Count > 0 ? $" (couldn't read {string.Join("; ", spsUnread.Distinct().Take(5))})" : ""));
+    }
+    static readonly Dictionary<(string, bool), string> spsKeys = new Dictionary<(string, bool), string>();
+    static readonly List<string> spsUnread = new List<string>();
+
+    // One shader per lock and blendshape variant. The material values, including the bake, stay per material.
+    static readonly Dictionary<(Shader, bool), Shader> combined = new Dictionary<(Shader, bool), Shader>();
+    static Shader PatchBinarySps(Material m)
+    {
+        if (!PortalPoiyomi.BinarySps(m) || !m.HasProperty("_SPS_Bake") || !m.GetTexture("_SPS_Bake") || !m.HasProperty("_SPS_BlendshapeCount"))
+            throw new Exception("expected a locked Poiyomi SPS 3 shader and its bake texture and blendshape count");
+        if (PortalPoiyomi.LegacyCut(m)) throw new Exception("upgrade the old Dissolve cut with Tools > Echo Portals > Upgrade materials first");
+        bool blends = m.GetFloat("_SPS_BlendshapeCount") > 0;
+        var key = (m.shader, blends);
+        if (!combined.TryGetValue(key, out var result) || !result)
+        {
+            var patch = PortalLegacy.FindSpsPatch(AppDomain.CurrentDomain.GetAssemblies());
+            if (patch == null || patch.GetParameters().Length != 3) throw new Exception("VRCFury's SPS 3 patcher (SpsPatcher.Patch) wasn't found");
+            var locked = BeforeSps(m.shader, patch.DeclaringType, blends);
+            var tmp = new Material(locked) { name = m.name, shaderKeywords = m.shaderKeywords };
+            try
+            {
+                tmp.shader = PatchedShader(tmp, false);
+                patch.Invoke(null, new object[] { tmp, false, blends });
+                if (!CombinedSps(tmp)) throw new Exception("VRCFury's patch didn't leave both the portal and SPS 3 properties on the shader");
+                result = tmp.shader;
+            }
+            finally { UnityEngine.Object.DestroyImmediate(tmp); }
+            Debug.Log($"[Portal] SPS 3: cut {AssetDatabase.GetAssetPath(locked)} before VRCFury's vertex patch -> {result.name}");
+        }
+        for (int i = 0; i < m.shader.GetPropertyCount(); i++)
+        {
+            var name = m.shader.GetPropertyName(i);
+            if (!name.StartsWith("_SPS_", StringComparison.Ordinal)) continue;
+            int j = result.FindPropertyIndex(name);
+            if (j < 0 || result.GetPropertyType(j) != m.shader.GetPropertyType(i))
+                throw new Exception($"SPS property {name} is missing or changed type");
+        }
+        if (!Compiles(result, m)) throw new Exception("the portal + SPS shader didn't compile: " + FirstError(result));
+        return combined[key] = result;
+    }
+
+    internal static bool CombinedSps(Material m) => m && PortalPoiyomi.BinarySpsShader(m.shader)
+        && m.HasProperty(CopyProp) && m.HasProperty(HideProp) && m.HasProperty(ScaleProp) && m.HasProperty(SizeProp)
+        && m.HasProperty("_SPS_Bake") && m.HasProperty("_SPS_Enabled") && m.HasProperty("_SPS_ObjectEnabled")
+        && m.HasProperty("_SPS_BakedLength") && m.HasProperty("_SPS_BakedRadius");
 
     // null (and error) if the patched shader doesn't compile
     static Shader Patched(Material m, Shader shader, string srcPath, string src, bool rest, out bool restApplied, out string error)
@@ -417,13 +509,15 @@ public static class PortalShaderPatch
 
     // build copy of a portal material on the patched shader, saved as an asset (the upload drops non-asset materials)
     // Two generated materials with equal values can still need different files (e.g. the rest-pose variant).
-    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();
-    internal static void BeginBuild() => pathOwner.Clear();
+    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);
+    internal static void BeginBuild() { pathOwner.Clear(); combined.Clear(); spsKeys.Clear(); spsUnread.Clear(); }
     internal static string MaterialPath(Material m, string suffix)
     {
         PortalPaths.Ensure(PortalPaths.BuildCache);
         var name = string.Concat(m.name.Select(ch => System.IO.Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
-        var stem = $"{PortalPaths.BuildCache}/{name} {PortalBuildClips.Key(m)}{suffix}";
+        // a saved SPS 3 swap variant keeps one file whatever plug it stands for: the original (its bake) belongs to the name too
+        var original = PortalSwapBuild.SpsSource(m);
+        var stem = $"{PortalPaths.BuildCache}/{name} {PortalBuildClips.Key(m)}{(original != m ? " " + PortalBuildClips.Key(original) : "")}{suffix}";
         var path = stem + ".mat";
         for (int n = 2; pathOwner.TryGetValue(path, out var owner) && owner != m; n++) path = $"{stem} {n}.mat";
         pathOwner[path] = m;
@@ -547,12 +641,15 @@ public static class PortalCutGuard
     public static string Uncut(Material m)
     {
         if (!m) return null;
+        if (PortalPoiyomi.BinarySpsShader(m.shader) && !PortalPoiyomi.BinarySps(m) && !PortalLilToon.SpsPatched(m))
+            return $"'{m.name}' <{m.shader.name}>: can't identify the locked SPS 3 shader on a portal body. Restore OriginalShader or OriginalShaderGUID";
         bool tagged = PortalPoiyomi.Tagged(m);
         if (tagged || PortalShaders.Poiyomi.Recognizes(m) || PortalPoiyomi.LegacyCut(m))
         {
             if (AcceptedExtra(m)) return null;
             if (PortalPoiyomi.CantLock(m) is string cant) return cant;
             var sh = m.shader;
+            if (tagged && PortalShaderPatch.CombinedSps(m) && m.GetTexture("_SPS_Bake")) return null;
             if (sh && sh.name.StartsWith("Hidden/Locked/PortalPatched/", StringComparison.Ordinal) && m.HasProperty(PortalShaderPatch.CopyProp) && m.HasProperty(PortalShaderPatch.ScaleProp)) return null;
             return $"'{m.name}' <{(sh ? sh.name : "no shader")}> isn't on Echo's patched Poiyomi shader" +
                    (sh && sh.name.Contains("SPSPatched/") && !sh.name.StartsWith("Hidden/Locked/", StringComparison.Ordinal)
@@ -677,7 +774,7 @@ public static class PortalRestPose
         var src = PortalPoiyomi.LockedSource(m);
         if (src.shader.name.Contains("SPSPatched/")) return false;   // SPS keeps frame space (PortalShaderPatch.PatchedShader)
         var path = AssetDatabase.GetAssetPath(src.shader);
-        if (string.IsNullOrEmpty(path)) return false;
+        if (string.IsNullOrEmpty(path) || path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)) return false;
         if (readsByShader.TryGetValue(path, out var reads)) return reads;
         var text = System.IO.File.ReadAllText(path);
         var key = PortalShaderPatch.TextKey(text);

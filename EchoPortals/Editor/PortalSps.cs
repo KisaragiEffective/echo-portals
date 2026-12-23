@@ -7,6 +7,7 @@ using UnityEditor.Animations;
 using UnityEngine;
 using VRC.Dynamics;
 using VRC.SDK3.Avatars.Components;
+using VRC.SDK3.Dynamics.Constraint.Components;
 using VRC.SDK3.Dynamics.Contact.Components;
 using VRC.SDK3.Dynamics.PhysBone.Components;
 using VRC.SDKBase.Editor.BuildPipeline;
@@ -18,11 +19,15 @@ using VRC.SDKBase.Editor.BuildPipeline;
 //   ("PortalSps <piece>"): lights + senders + markers, NO receivers (they would write the wearer's parameters);
 // - every curve VRCFury's clips write on the wearer's piece (socket toggles, ids, erection, TPS switches) is mirrored onto
 //   the copy, so the copy's piece looks and behaves like the wearer's;
-// - gate: a probe sender at the piece (a sibling of its bake, so the avatar's own toggle on the bake doesn't move it) and a
+// - gate: a probe sender at the piece (a sibling of its bake, so the avatar's own toggle on the bake doesn't move it; for a
+//   socket VRCFury moved out of a non-uniform scale, on the target it left behind) and a
 //   receiver just past ring A, one collision tag per piece, not local-only (every client computes the same gate). While the
 //   piece is through: the copy's piece is on and the wearer's own piece is off (SPS keeps one entry per socket identity,
 //   and the wearer's piece is cut away past A anyway), the wearer's plug mesh too;
-// - SPS identity: the copy counts as another SPS player (a constant offset on its player id, written by the clip that sets
+// - a plug that is part of a portal body has no mesh of its own to switch: the cut does it (SPS 3);
+// - SPS 3 (VRCFury 1.1543+) bends plugs through receivers that write into the material: only the wearer has them, so the
+//   copy's plug stays straight;
+// - SPS 2 identity: the copy counts as another SPS player (a constant offset on its player id, written by the clip that sets
 //   the ids) and its senders carry both bare and _SelfNotOnHips tags, so the wearer and the copy can interact (the plug's
 //   "ignore my own hips" rule only holds inside one body). Same approach as Echo Easy.
 public static class PortalSps
@@ -38,7 +43,49 @@ public static class PortalSps
         public List<Transform> Bakes = new List<Transform>();
         public List<SkinnedMeshRenderer> Skins = new List<SkinnedMeshRenderer>();
         public List<Transform> Wrappers = new List<Transform>();
-        public Dictionary<Transform, Transform> Copies;
+    }
+
+    // two under one parent: VRCFury calls the second BakedSpsSocket_2
+    static bool Baked(Transform t, string name) => t.name == name || t.name.StartsWith(name + "_", StringComparison.Ordinal) && t.name.Skip(name.Length + 1).All(char.IsDigit);
+    static bool IsSocket(Transform t) => Baked(t, "BakedSpsSocket");
+    static bool IsPlug(Transform t) => Baked(t, "BakedSpsPlug");
+
+    // the bones that move at least one vertex (all of them for a mesh play mode can't read)
+    static List<Transform> Weighted(SkinnedMeshRenderer s)
+    {
+        var bones = s.bones;
+        IEnumerable<int> used = Enumerable.Range(0, bones.Length);
+        if (s.sharedMesh.isReadable || !Application.isPlaying) used = s.sharedMesh.GetAllBoneWeights().Where(w => w.weight > 0).Select(w => w.boneIndex).Distinct();
+        return used.Where(i => i < bones.Length && bones[i]).Select(i => bones[i]).ToList();
+    }
+
+    const string SpsObjectEnabled = "material._SPS_ObjectEnabled";
+
+    // the renderers these plugs' SPS 3 receivers write their bend to
+    static HashSet<Renderer> SpsTargets(IEnumerable<Transform> plugs)
+    {
+        var targets = typeof(VRCContactReceiver).GetField("shaderTargetRenderers");
+        return new HashSet<Renderer>(plugs.SelectMany(p => p.GetComponentsInChildren<VRCContactReceiver>(true)).Where(SpsWriter)
+            .SelectMany(c => targets?.GetValue(c) as IEnumerable<Renderer> ?? Enumerable.Empty<Renderer>()).Where(r => r));
+    }
+
+    // The material writer fields aren't in SDK 3.10.5.
+    static readonly System.Reflection.FieldInfo writes = typeof(VRCContactReceiver).GetField("writeToMaterials"),
+        shaderParameter = typeof(VRCContactReceiver).GetField("separateShaderParameter");
+    static bool SpsWriter(ContactBase c) => c is VRCContactReceiver && writes?.GetValue(c) is true
+        && shaderParameter?.GetValue(c) is "SPS_Self" or "SPS_Others" or "SPS_Path";
+
+    // Look at the bake, not the installed VRCFury version. Include inactive channel variants.
+    internal static bool IsSps3(GameObject avatar)
+    {
+        foreach (var c in avatar.GetComponentsInChildren<ContactBase>(true))
+        {
+            if (c.collisionTags != null && c.collisionTags.Any(t => t != null &&
+                (t.StartsWith("SPS/Socket/", StringComparison.Ordinal) || t.StartsWith("SPS/Plug/", StringComparison.Ordinal)
+                 || t.StartsWith("SPS/SocketPath/", StringComparison.Ordinal)))) return true;
+            if (SpsWriter(c)) return true;
+        }
+        return false;
     }
 
     public static string Apply(GameObject avatar)
@@ -47,7 +94,7 @@ public static class PortalSps
         var rig = root.Find(PortalBuilder.RigName);
         if (!rig) return null;
         bool OnRig(Transform t) => t == rig || t.IsChildOf(rig);
-        var allBakes = root.GetComponentsInChildren<Transform>(true).Where(t => (t.name == "BakedSpsSocket" || t.name == "BakedSpsPlug") && !OnRig(t)).ToArray();
+        var allBakes = root.GetComponentsInChildren<Transform>(true).Where(t => (IsSocket(t) || IsPlug(t)) && !OnRig(t)).ToArray();
         if (allBakes.Length == 0) return "[Portal] SPS: none on this avatar";
         var anim = avatar.GetComponent<Animator>();
         var hips = anim.GetBoneTransform(HumanBodyBones.Hips);
@@ -64,36 +111,97 @@ public static class PortalSps
             return w == hips ? flip.Find(hips.name) : flip.Find(AnimationUtility.CalculateTransformPath(w, hips.parent));
         }
         string P(Transform t) => AnimationUtility.CalculateTransformPath(t, root);
+        bool Relocated(Transform bake) => bake.parent && bake.parent.name == "Nonuniform SPS Sockets";
+        IEnumerable<Transform> Sources(Transform bake) => bake.GetComponents<VRCConstraintBase>()
+            .SelectMany(c => Enumerable.Range(0, c.Sources.Count).Select(i => c.Sources[i].SourceTransform)).Where(t => t && t.IsChildOf(root) && !OnRig(t));
 
         // pieces: one per socket; the plug together with everything riding on its own armature (e.g. a socket on the plug)
-        var plugBakes = allBakes.Where(b => b.name == "BakedSpsPlug").ToArray();
-        var plugArmature = new HashSet<Transform>();   // plug-chain transforms the copy body doesn't have
-        foreach (var pb in plugBakes) for (var x = pb.parent; x && x != root && !BodyCopy(x); x = x.parent) plugArmature.Add(x);
+        bool sps3 = IsSps3(avatar);
+        var plugBakes = allBakes.Where(IsPlug).ToArray();
+        var plugArmature = new HashSet<Transform>();   // plug-chain transforms the copy body doesn't have (not the armature above the hips: every socket sits under it)
+        foreach (var pb in plugBakes) for (var x = pb.parent; x && x != root && !BodyCopy(x) && !hips.IsChildOf(x); x = x.parent) plugArmature.Add(x);
         bool RidesOnPlug(Transform b) { for (var x = b.parent; x && x != root; x = x.parent) if (plugArmature.Contains(x)) return true; return false; }
         var pieces = new List<Piece>();
+        var embedded = new List<SkinnedMeshRenderer>();   // SPS 3 plugs that are part of a portal body: the cut does the switching
         if (plugBakes.Length > 0)
         {
             var plug = new Piece { Name = "Plug " + PieceName(plugBakes[0]), Plug = true };
             plug.Bakes.AddRange(plugBakes);
-            plug.Bakes.AddRange(allBakes.Where(b => b.name == "BakedSpsSocket" && RidesOnPlug(b)));
+            plug.Bakes.AddRange(allBakes.Where(b => IsSocket(b) && RidesOnPlug(b)));
+            // A plug bone in a cut body mustn't put the whole body under the plug's renderer gate. SPS 3's receivers name the
+            // renderers they bend, whatever material a toggle puts there.
+            if (sps3)
+            {
+                var bent = SpsTargets(plugBakes);
+                embedded = PortalBuilder.CopiesByWearer(PortalExits.Copies(rig), PortalBuilder.Wearers(root, rig), root)
+                    .Where(kv => kv.Value.Count > 0 && bent.Contains(kv.Key)).Select(kv => kv.Key).ToList();
+            }
+            // Also a mesh that hangs only on bones below the plug's object (not a harness that is on the hips too), and one
+            // without bones (a plain toy mesh), which VRCFury rigs with bones below the mesh itself. Never a portal body: the
+            // cut takes care of those.
+            var plugObjects = plugBakes.Select(pb => pb.parent).Where(p => p != root && !hips.IsChildOf(p) && !BodyCopy(p)).ToArray();
+            bool OnPlug(SkinnedMeshRenderer s)
+            {
+                if (s.rootBone && OnRig(s.rootBone)) return false;
+                var auto = s.transform.Cast<Transform>().Where(t => Baked(t, "SpsAutoRig")).ToArray();
+                if (auto.Length > 0 && s.bones.Any(b => b && auto.Any(b.IsChildOf))) return true;
+                if (plugObjects.Length == 0) return false;
+                var bones = Weighted(s);
+                return bones.Count > 0 && bones.All(b => plugObjects.Any(b.IsChildOf));
+            }
             // the plug mesh: skins bound to the plug's own armature (not body skins)
             plug.Skins.AddRange(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(s => !OnRig(s.transform) && s.sharedMesh
-                && s.bones.Any(b => b && plugArmature.Contains(b))));
+                && (s.bones.Any(b => b && plugArmature.Contains(b)) || OnPlug(s)) && !embedded.Contains(s)));
             pieces.Add(plug);
         }
-        foreach (var b in allBakes.Where(b => b.name == "BakedSpsSocket" && !RidesOnPlug(b)))
+        foreach (var b in allBakes.Where(b => IsSocket(b) && !RidesOnPlug(b)))
             pieces.Add(new Piece { Name = PieceName(b), Bakes = { b } });
+        // the name is also the gate clips' file name and the wrappers' path: two sockets called "SPS Socket" need their own
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var piece in pieces)
+        {
+            var name = piece.Name;
+            for (int n = 2; !names.Add(Safe(piece.Name)); n++) piece.Name = $"{name} {n}";
+        }
 
         var report = new StringBuilder();
-        var pathMap = new Dictionary<string, string>();   // wearer path -> copy path
+        // wearer path -> its copies' paths: two sockets under one object of their own each get a copy of that object
+        var pathMap = new Dictionary<string, List<string>>();
+        void Map(Transform w, Transform c)
+        {
+            if (!pathMap.TryGetValue(P(w), out var to)) pathMap[P(w)] = to = new List<string>();
+            if (!to.Contains(P(c))) to.Add(P(c));
+        }
+        // Flip holds the hips as portal A sees them. A bake outside the hips needs the avatar root as portal A sees it.
+        Transform rootSpace = null;
+        Transform RootSpace()
+        {
+            if (rootSpace) return rootSpace;
+            var input = new GameObject("PortalSpsInput").transform; input.SetParent(rig.Find("PortalA"), false);
+            input.SetPositionAndRotation(root.position, root.rotation);
+            PortalBoneParents.Follow(input, root, false);
+            rootSpace = new GameObject("PortalSpsRoot").transform; rootSpace.SetParent(flip, false);
+            rootSpace.SetLocalPositionAndRotation(input.localPosition, input.localRotation);
+            PortalBoneParents.Follow(rootSpace, input, true);
+            return rootSpace;
+        }
+        // one that a world-space parent constraint holds in place (its copy gets the same) needs no help
+        bool Loose(Transform bake)
+        {
+            if (Relocated(bake)) return false;
+            for (var x = bake.parent; x && x != root; x = x.parent)
+                if (BodyCopy(x) || x.TryGetComponent<VRCParentConstraint>(out var c) && !c.SolveInLocalSpace) return false;
+            return true;
+        }
         var skipped = new List<string>();
         int constraints = 0, phys = 0, receiversDropped = 0;
         var built = new List<Piece>();
         foreach (var piece in pieces)
         {
-            var copies = piece.Copies = new Dictionary<Transform, Transform>();
+            var copies = new Dictionary<Transform, Transform>();
             var wrapperOf = new Dictionary<Transform, Transform>();   // copy anchor -> this piece's wrapper under it
-            var spsRoot = flip;
+            bool loose = piece.Bakes.Any(Loose);
+            var spsRoot = loose ? RootSpace() : flip;
             bool failed = false;
             Transform Wrapper(Transform anchorCopy)
             {
@@ -110,7 +218,7 @@ public static class PortalSps
                 var body = BodyCopy(w);
                 if (body) return copies[w] = body;
                 if (w == root || !w.IsChildOf(root)) return null;
-                var parentCopy = w.parent == root || w.parent == hips.parent ? Wrapper(spsRoot) : Copy(w.parent);
+                var parentCopy = w.parent == root || !loose && w.parent == hips.parent ? Wrapper(spsRoot) : Copy(w.parent);
                 if (!parentCopy) return null;
                 // first level under a body bone: inside this piece's wrapper
                 var under = BodyCopy(w.parent) ? Wrapper(parentCopy) : parentCopy;
@@ -118,17 +226,19 @@ public static class PortalSps
                 c.localPosition = w.localPosition; c.localRotation = w.localRotation; c.localScale = w.localScale;
                 c.gameObject.SetActive(w.gameObject.activeSelf);
                 copies[w] = c;
-                pathMap[P(w)] = P(c);
+                Map(w, c);
                 return c;
             }
             foreach (var bake in piece.Bakes)
             {
-                var parentCopy = Copy(bake.parent);
+                // a plug or socket right on a body bone: that bone's copy is always there, the gate switches a wrapper under it
+                var bone = BodyCopy(bake.parent);
+                var parentCopy = bone ? Wrapper(bone) : Copy(bake.parent);
                 if (!parentCopy) { failed = true; break; }
                 var inst = UnityEngine.Object.Instantiate(bake.gameObject, parentCopy, false); inst.name = bake.name;
                 var src = bake.GetComponentsInChildren<Transform>(true); var dst = inst.GetComponentsInChildren<Transform>(true);
                 if (src.Length != dst.Length) throw new Exception("SPS copy hierarchy mismatch at " + P(bake));
-                for (int i = 0; i < src.Length; i++) { copies[src[i]] = dst[i]; pathMap[P(src[i])] = P(dst[i]); }
+                for (int i = 0; i < src.Length; i++) { copies[src[i]] = dst[i]; Map(src[i], dst[i]); }
                 foreach (var r in inst.GetComponentsInChildren<VRCContactReceiver>(true)) { UnityEngine.Object.DestroyImmediate(r); receiversDropped++; }
             }
             foreach (var skin in piece.Skins)
@@ -147,11 +257,14 @@ public static class PortalSps
             }
             if (failed)
             {
+                foreach (var kv in copies.Where(kv => kv.Value && !BodyCopy(kv.Key)))
+                    if (pathMap.TryGetValue(P(kv.Key), out var to) && to.Remove(P(kv.Value)) && to.Count == 0) pathMap.Remove(P(kv.Key));
                 foreach (var w in piece.Wrappers) if (w) UnityEngine.Object.DestroyImmediate(w.gameObject);
-                foreach (var k in copies.Keys.Where(k => !BodyCopy(k)).ToList()) pathMap.Remove(P(k));
                 skipped.Add(piece.Name);
                 continue;
             }
+            // the objects between a non-uniformly scaled socket and its body bone, now: their constraints and PhysBones come next
+            foreach (var bake in piece.Bakes.Where(Relocated)) foreach (var s in Sources(bake)) Copy(s);
             // constraints and PhysBones on the transforms this piece created (not inside the bakes: those were copied whole)
             var bakeSet = new HashSet<Transform>(piece.Bakes.SelectMany(b => b.GetComponentsInChildren<Transform>(true)));
             foreach (var pair in copies.ToList())
@@ -216,18 +329,18 @@ public static class PortalSps
             var refs = AnimationUtility.GetObjectReferenceCurveBindings(clip).Where(b => pathMap.ContainsKey(b.path)).ToArray();
             if (floats.Length + refs.Length == 0) continue;
             var target = PortalBuildClips.Writable(clip, map);
-            foreach (var b in floats) { var x = b; x.path = pathMap[b.path]; AnimationUtility.SetEditorCurve(target, x, AnimationUtility.GetEditorCurve(clip, b)); mirrored++; }
-            foreach (var b in refs) { var x = b; x.path = pathMap[b.path]; AnimationUtility.SetObjectReferenceCurve(target, x, AnimationUtility.GetObjectReferenceCurve(clip, b)); mirrored++; }
+            foreach (var b in floats) foreach (var to in pathMap[b.path]) { var x = b; x.path = to; AnimationUtility.SetEditorCurve(target, x, AnimationUtility.GetEditorCurve(clip, b)); mirrored++; }
+            foreach (var b in refs) foreach (var to in pathMap[b.path]) { var x = b; x.path = to; AnimationUtility.SetObjectReferenceCurve(target, x, AnimationUtility.GetObjectReferenceCurve(clip, b)); mirrored++; }
         }
         // SPS identity: the copy is another SPS player = player id + a constant, written by the one clip that sets the ids
         string identity;
         {
             var clips = PortalBuildClips.Clips(d).Select(c => map.TryGetValue(c, out var m) ? m : c).Distinct().ToArray();
-            var copyPlayers = clips.SelectMany(c => AnimationUtility.GetCurveBindings(c)).Where(b => b.propertyName == SpsPlayerHigh && pathMap.ContainsValue(b.path))
+            var copyPlayers = clips.SelectMany(c => AnimationUtility.GetCurveBindings(c)).Where(b => b.propertyName == SpsPlayerHigh && pathMap.Values.Any(to => to.Contains(b.path)))
                 .GroupBy(b => b.path).Select(g => g.First()).ToArray();
             var idClips = clips.Where(c => AnimationUtility.GetCurveBindings(c).Any(b => (b.propertyName == SpsIdLow || b.propertyName == SpsIdHigh)
                 && AnimationUtility.GetEditorCurve(c, b).keys.Any(k => k.value != 0f))).ToArray();
-            if (copyPlayers.Length == 0) identity = "no SPS player curves (older VRCFury): copy keeps the wearer's player id";
+            if (copyPlayers.Length == 0) identity = sps3 ? "SPS 3 material contacts" : "no SPS player curves (older VRCFury): copy keeps the wearer's player id";
             else if (idClips.Length != 1) identity = $"WARNING {idClips.Length} clips set SPS ids, player offset not written (the wearer and the copy may ignore each other's hips)";
             else
             {
@@ -236,6 +349,7 @@ public static class PortalSps
                 identity = $"copy = SPS player +{PlayerOffset} on {copyPlayers.Length} parts";
             }
         }
+        if (sps3 && plugBakes.Length > 0) identity += "; WARNING SPS 3 plug copies stay straight: only the wearer has the material contact receivers";
         PortalBuildClips.Rewire(d, map);
 
         // hip avoidance tags (Echo Easy's rule): wearer plug senders bare, its Self receivers suffixed; copy senders both
@@ -251,9 +365,13 @@ public static class PortalSps
         {
             string tag = TagPrefix + index, param = ParamPrefix + index;
             index++;
-            var main = piece.Plug ? piece.Bakes.First(b => b.name == "BakedSpsPlug") : piece.Bakes[0];
-            var probe = new GameObject("PortalSpsProbe").transform; probe.SetParent(main.parent, false);
-            probe.SetPositionAndRotation(main.position, main.rotation);
+            var main = piece.Plug ? piece.Bakes.First(IsPlug) : piece.Bakes[0];
+            // VRCFury 1.1543+ bakes a socket under a non-uniform scale into a container at the root and constrains it to a
+            // target where the socket is: only the target moves with the body while the bake is off
+            var target = Relocated(main) ? Sources(main).FirstOrDefault() : null;
+            var probe = new GameObject("PortalSpsProbe").transform; probe.SetParent(target ? target : main.parent, false);
+            // the bake keeps the pose it was built in until its constraint runs, so take the target itself
+            if (!target) probe.SetPositionAndRotation(main.position, main.rotation);
             var snd = probe.gameObject.AddComponent<VRCContactSender>();
             snd.shapeType = ContactBase.ShapeType.Sphere; snd.radius = 0.01f; snd.collisionTags.Add(tag);
             var sense = new GameObject("PortalSpsSense " + piece.Name).transform; sense.SetParent(ringA, false);
@@ -276,6 +394,14 @@ public static class PortalSps
                 on.Add((P(sk.transform), typeof(SkinnedMeshRenderer), "m_Enabled", 0));
                 if (!driven.Contains((P(sk.transform), "m_Enabled"))) off.Add((P(sk.transform), typeof(SkinnedMeshRenderer), "m_Enabled", sk.enabled ? 1 : 0));
             }
+            // The body stays visible. Its receivers are off with the bake but leave their last bend in the material (VRCFury
+            // zeroes this for objects its own toggles switch off).
+            if (piece.Plug)
+                foreach (var s in embedded)
+                {
+                    on.Add((P(s.transform), typeof(SkinnedMeshRenderer), SpsObjectEnabled, 0));
+                    if (!driven.Contains((P(s.transform), SpsObjectEnabled))) off.Add((P(s.transform), typeof(SkinnedMeshRenderer), SpsObjectEnabled, 1));
+                }
             AddGate(fx, param, piece.Name, on, off);
             report.AppendLine($"  {piece.Name}: {piece.Bakes.Count} bake(s), {piece.Skins.Count} mesh(es), {piece.Wrappers.Count} gate object(s)");
         }
@@ -307,7 +433,7 @@ public static class PortalSps
         bool Spsy(string t) => t.StartsWith("TPS_", StringComparison.Ordinal) || t.StartsWith("SPSLL_", StringComparison.Ordinal) || t.StartsWith("SPS_", StringComparison.Ordinal);
         bool Suffixed(string t) => t.EndsWith(Sfx, StringComparison.Ordinal);
         string Bare(string t) => Suffixed(t) ? t.Substring(0, t.Length - Sfx.Length) : t;
-        bool InPlug(Transform t) { for (var x = t; x && x != avatar.transform; x = x.parent) if (x.name == "BakedSpsPlug") return true; return false; }
+        bool InPlug(Transform t) { for (var x = t; x && x != avatar.transform; x = x.parent) if (IsPlug(x)) return true; return false; }
         int ws = 0, wr = 0, cs = 0;
         foreach (var s in avatar.GetComponentsInChildren<VRCContactSender>(true))
         {

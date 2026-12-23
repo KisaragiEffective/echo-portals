@@ -436,9 +436,12 @@ public static partial class PortalMirror
     static string SpsBodies(List<SkinnedMeshRenderer> wearer, Dictionary<SkinnedMeshRenderer, List<SkinnedMeshRenderer>> copiesOf, Transform exit1,
         Transform root, Transform rig, AnimationClip[] clips, Dictionary<AnimationClip, AnimationClip> map)
     {
-        // Poiyomi: the copy keeps an unpatched copy of the material (a locked SPS material is unlocked back to stock for it)
+        // SPS 2 unlocks the Poiyomi copy back to stock. SPS 3 keeps the patch but has no receivers on the copy.
         var poi = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.For(m) == PortalShaders.Poiyomi)).ToList();
-        if (poi.Count > 0)
+        bool sps3 = PortalSps.IsSps3(root.gameObject) || poi.Any(s => s.sharedMaterials.Any(PortalPoiyomi.BinarySps));
+        if (poi.Count > 0 && sps3)
+            Debug.LogWarning($"[Portal] SPS 3 on {string.Join(", ", Paths(poi, root))}: the portal copies stay straight (no material contact receivers).");
+        else if (poi.Count > 0)
             Debug.LogWarning($"[Portal] SPS plug on a Poiyomi portal body ({string.Join(", ", Paths(poi, root))}): it goes through the portal cut like the " +
                              "rest of you, but the copy's plug stays straight (it doesn't bend toward sockets). lilToon plug meshes bend on the copy too.");
         var plugs = wearer.Where(s => s.sharedMaterials.Any(m => m && m.HasProperty("_SPS_Bake") && PortalShaders.LilToon.Recognizes(m))).ToList();
@@ -453,6 +456,7 @@ public static partial class PortalMirror
         bool resolverCopied = idClips.Length == 1 && AnimationUtility.GetCurveBindings(idClips[0]).Any(b => b.propertyName == SpsPlayerHigh
             && b.path.StartsWith(rigPath, StringComparison.Ordinal) && AnimationUtility.GetEditorCurve(idClips[0], b).Evaluate(0) == SpsPlayerOffset);
         string what = $"; SPS plug on {plugs.Count} portal bodies: ";
+        if (sps3 && (!hasPlayer || !resolverCopied)) return what + "SPS 3 copies stay straight (no material contact receivers)";
         if (!hasPlayer) return what + "no SPS player curves (older VRCFury), the copy bends like you";
         if (!resolverCopied) return what + $"WARNING the plug's resolver wasn't copied to the exit ({idClips.Length} clips set SPS ids), the copy bends like you";
         var target = PortalBuildClips.Writable(idClips[0], map);

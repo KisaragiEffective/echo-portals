@@ -29,8 +29,16 @@ public static class PortalSwapBuild
     // per build
     static readonly Dictionary<Material, Material> cuts = new Dictionary<Material, Material>();
     static readonly Dictionary<Material, Material> uncuts = new Dictionary<Material, Material>();
+    // Save only unlocked swap variants. At the shader step go back to VRCFury's actual material for the bake.
+    static readonly Dictionary<Material, Material> spsSources = new Dictionary<Material, Material>();
+    internal static Material SpsSource(Material m)
+    {
+        if (!spsSources.TryGetValue(m, out var src)) return m;
+        if (!PortalPoiyomi.BinarySps(src)) throw new Exception($"'{m.name}': the original SPS 3 material or shader disappeared during the build");
+        return src;
+    }
     static readonly Dictionary<Material, Material> copyVariants = new Dictionary<Material, Material>();
-    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>();   // cache file -> its source this build
+    static readonly Dictionary<string, Material> pathOwner = new Dictionary<string, Material>(StringComparer.OrdinalIgnoreCase);   // cache file -> its source this build (Windows: "Body" and "body" are one file)
     static readonly Dictionary<Material, string> why = new Dictionary<Material, string>();
 
     // why a material couldn't be cut in the last build (for the shader patch step's error), or null
@@ -44,6 +52,9 @@ public static class PortalSwapBuild
     {
         if (!w) return !c;
         if (!c) return false;
+        // Even two same-named variants can have different SPS 3 bake textures.
+        if (spsSources.ContainsKey(w) || PortalPoiyomi.BinarySps(w) || spsSources.ContainsKey(c) || PortalPoiyomi.BinarySps(c))
+            return wearerLike && c == w;
         var wearer = PortalShaders.Cut(w);
         var copy = PortalShaders.Cut(c);
         // VRCFury hands each renderer its own same-named build clone of a material, so wearer-like bodies match by name too
@@ -108,7 +119,7 @@ public static class PortalSwapBuild
 
     public static string Apply(GameObject avatar)
     {
-        cuts.Clear(); copyVariants.Clear(); why.Clear();
+        cuts.Clear(); copyVariants.Clear(); why.Clear(); spsSources.Clear();
         var root = avatar.transform;
         var rig = root.Find(PortalBuilder.RigName);
         var d = avatar.GetComponent<VRCAvatarDescriptor>();
@@ -171,7 +182,7 @@ public static class PortalSwapBuild
                 {
                     if (Cut(wm, out var c)) { mats[i] = wm = c; changed = true; restSlots++; }
                     // Keep the old Poiyomi exception. A blank exit can predate a switch to supported lilToon.
-                    else if (!PortalRigid.Wearer(s) && PortalShaders.Named(wm) == PortalShaders.Poiyomi && exit1 &&
+                    else if (!PortalRigid.Wearer(s) && !PortalPoiyomi.BinarySps(wm) && PortalShaders.Named(wm) == PortalShaders.Poiyomi && exit1 &&
                              i < exit1.sharedMaterials.Length && Blank(exit1.sharedMaterials[i])) continue;
                     else { failed.Add($"'{wm.name}' on {P(s.transform)}, slot {i}, resting (a toggle that's on by default?): {Why(wm)}"); continue; }
                 }
@@ -292,7 +303,10 @@ public static class PortalSwapBuild
             else if (!PortalShaders.TryEnableCut(backend, tmp, new CutContext(CutStage.BuildSwap, src)) || !backend.IsCut(tmp))
                 throw new Exception("the cut settings didn't stick");
 
-            return Save(tmp, src, variant ? Folder + "/Copy" : Folder, fileName);
+            var saved = Save(tmp, src, variant ? Folder + "/Copy" : Folder, fileName);
+            var original = SpsSource(src);
+            if (backend == PortalShaders.Poiyomi && PortalPoiyomi.BinarySps(original)) spsSources[saved] = original;
+            return saved;
         }
         catch (Exception e) when (!variant)
         {
